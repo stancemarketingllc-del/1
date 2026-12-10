@@ -35,6 +35,15 @@ jobs:
         with:
           node-version: '20'
 
+      - name: Checkout Stance QA acceptance harness (read-only)
+        uses: actions/checkout@v4
+        with:
+          path: qa
+          persist-credentials: false
+
+      - name: Install integrated offline custody acceptance alongside bot unit tests
+        run: cp qa/tests/custody-lifecycle-acceptance.test.ts bot/tests/unit/custody-lifecycle-acceptance.test.ts
+
       - name: Install bot dependencies without executing lifecycle scripts
         working-directory: bot/src
         run: npm ci --ignore-scripts --no-audit --no-fund
