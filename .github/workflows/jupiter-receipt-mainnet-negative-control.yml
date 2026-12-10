@@ -1,0 +1,111 @@
+name: Actual Jupiter receipt verifier against finalized mainnet wallet history
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/jupiter-receipt-mainnet-negative-control.yml
+
+permissions:
+  contents: read
+
+jobs:
+  verify-real-receipt-fail-closed:
+    runs-on: ubuntu-latest
+    environment:
+      name: ENV
+    timeout-minutes: 5
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      RPC_URL_2: ${{ secrets.RPC_URL_2 }}
+      RPC_URL_3: ${{ secrets.RPC_URL_3 }}
+      RPC_URL_FALLBACK_1: ${{ secrets.RPC_URL_FALLBACK_1 }}
+      RPC_URL_FALLBACK_2: ${{ secrets.RPC_URL_FALLBACK_2 }}
+      JITO_ENABLED: 'false'
+      NODE_ENV: test
+    steps:
+      - name: Fetch exact bot branch production modules
+        uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 493aaeea4ef3396646bd6bdffe3127f5949832e4
+          path: bot
+          persist-credentials: false
+      - name: Node 22 environment
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Abort if configured RPC is absent, mask all configured URLs
+        shell: bash
+        run: |
+          if [ -z "${RPC_URL:-}" ]; then echo 'CONFIGURED_RPC_MISSING'; exit 2; fi
+          for k in RPC_URL RPC_URL_2 RPC_URL_3 RPC_URL_FALLBACK_1 RPC_URL_FALLBACK_2; do
+            url="${!k:-}"
+            if [ -n "$url" ]; then echo "::add-mask::$url"; fi
+          done
+      - name: Install actual bot dependencies
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Use actual Jupiter order and actual receipt module on historical finalized chain record
+        working-directory: bot/src
+        shell: bash
+        run: |
+          timeout 80s node -r ts-node/register/transpile-only - <<'NODE'
+          const {PublicKey}=require('@solana/web3.js');
+          const {createConnection}=require('./RaydiumSwap');
+          const {prepareStandaloneJupiterOrder}=require('./jupiterOrder');
+          const {reconcileFinalizedStandaloneJupiterOrder}=require('./jupiterReceipt');
+          const {JUPITER_SOL_MINT}=require('./jupiterQuote');
+          const taker='J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb';
+          (async()=>{
+            const conn=await createConnection();
+            const history=await conn.getSignaturesForAddress(
+              new PublicKey(taker),{limit:5},'finalized'
+            );
+            console.log('FINALIZED_WALLET_HISTORY_COUNT='+history.length);
+            if(!history.length)throw Error('NO_FINALIZED_WALLET_RECEIPT_AVAILABLE');
+            const foreign=history.find(x=>x.err===null);
+            if(!foreign)throw Error('NO_SUCCESSFUL_FINALIZED_WALLET_RECEIPT');
+            const prepared=await prepareStandaloneJupiterOrder({
+              inputMint:JUPITER_SOL_MINT,
+              outputMint:'J8xJDFv4WL4JaFqWqiEwmE5NY44mYcCH7ZxjxmeJJXbU',
+              inputAmountBaseUnits:'1000000',
+              maxInputAmountBaseUnits:'5000000',
+              taker,slippageBps:100,maxFeeBps:100,
+            });
+            // The historical deposit does NOT correspond to the newly
+            // assembled Jupiter swap. The production reconciler must reject
+            // it as a match, not mistake a finalized payment for a filled swap.
+            const result=await reconcileFinalizedStandaloneJupiterOrder(
+              conn,prepared,{
+                signature:foreign.signature,
+                minOutputBaseUnits:'1',
+                maxNetSolDebitLamports:'4000000',
+              }
+            );
+            console.log('MAINNET_REAL_RECEIPT_NEGATIVE_CONTROL='+JSON.stringify({
+              signature:foreign.signature,
+              kind:result.kind,
+              reason:result.reason,
+              matchedPreparedOrder:result.verifiedExactPreparedMessage,
+              allowsAutomaticRetry:result.safeToResubmit,
+              usedReadOnlyRPC:true,
+              noSigning:true,noBroadcast:true
+            }));
+            const acceptable=[
+              'FINALIZED_TRANSACTION_IDENTITY_MISMATCH',
+              'FINALIZED_MESSAGE_DOES_NOT_MATCH_PREPARED_ORDER',
+            ];
+            if(result.kind!=='pending-or-unknown' ||
+                !acceptable.includes(result.reason) ||
+                result.safeToResubmit!==false ||
+                result.verifiedExactPreparedMessage!==false){
+              throw Error('UNRELATED_FINALIZED_CHAIN_TRANSACTION_NOT_REJECTED_WITH_IDENTITY_PROOF');
+            }
+            console.log('REAL_MAINNET_RECEIPT_REJECTION_PROVED');
+          })().catch(e=>{
+            const msg=String(e.message||e).replace(/https:\/\/[^\s]+/g,'<rpc-redacted>');
+            console.error('REAL_RECEIPT_NEGATIVE_CONTROL_FAILED='+msg.slice(0,170));
+            process.exitCode=1;
+          });
+          NODE
