@@ -1,0 +1,78 @@
+name: Current bot Jupiter multi-DEX quote acceptance
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/jupiter-quote-acceptance.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  jupiter-readonly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      NODE_ENV: test
+    steps:
+      - name: Checkout exact current bot development implementation
+        uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 6a0fb644adb8811971bc70185cd6edcf058cfd9a
+          path: bot
+          persist-credentials: false
+
+      - name: Configure Node 22 and npm
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install actual bot dependencies without lifecycle scripts
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Install actual bot regression test dependencies
+        working-directory: bot
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Compile current bot TypeScript including independent quote adapter
+        working-directory: bot/src
+        run: ./node_modules/.bin/tsc --noEmit --project tsconfig.json
+
+      - name: Test real bot source modules and independent Jupiter quotes (no broadcast)
+        working-directory: bot
+        run: |
+          set -o pipefail
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --silent 2>&1 | tee /tmp/jupiter-quote-suite.log
+          grep -q 'PASS tests/unit/jupiter-quote.test.ts' /tmp/jupiter-quote-suite.log
+          grep -q 'Test Suites:.*passed' /tmp/jupiter-quote-suite.log
+          grep -q 'Tests:.*passed' /tmp/jupiter-quote-suite.log
+
+      - name: Call actual new quote module against user token with Jupiter V2
+        working-directory: bot/src
+        run: |
+          timeout 45s node -r ts-node/register/transpile-only - <<'NODE'
+          const {getJupiterRouteQuote,JUPITER_SOL_MINT}=require('./jupiterQuote');
+          (async()=>{
+            const quote=await getJupiterRouteQuote({
+              inputMint:JUPITER_SOL_MINT,
+              outputMint:'J8xJDFv4WL4JaFqWqiEwmE5NY44mYcCH7ZxjxmeJJXbU',
+              amountBaseUnits:'1000000'
+            });
+            if(quote.canExecute!==false || quote.transaction!==null
+              || BigInt(quote.outputAmount)<=0n){
+              throw Error('LIVE_QUOTE_FAILED_VALIDATION');
+            }
+            console.log('ACTUAL_BOT_JUPITER_QUOTE_PASS='+JSON.stringify({
+              source:quote.source,router:quote.router,
+              inputAmountLamports:quote.inputAmount,
+              outputAmountBaseUnits:quote.outputAmount,
+              venues:quote.venues,feeBps:quote.feeBps,
+              fetchedAt:quote.fetchedAt,
+              noTransaction:true,noSigning:true,noBroadcast:true,
+            }));
+          })().catch(e=>{console.error('ACTUAL_BOT_JUPITER_QUOTE_FAIL='+e.message);process.exitCode=1});
+          NODE
