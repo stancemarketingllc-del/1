@@ -1,0 +1,66 @@
+name: Jupiter v2 read-only single-swap route check
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/target-token-jupiter-quote.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  quote:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Get current official aggregator quote for one-time swap (no wallet, no transaction)
+        env:
+          INPUT_MINT: So11111111111111111111111111111111111111112
+          OUTPUT_MINT: J8xJDFv4WL4JaFqWqiEwmE5NY44mYcCH7ZxjxmeJJXbU
+          INPUT_LAMPORTS: '1000000'
+        run: |
+          node <<'NODE'
+          const input=process.env.INPUT_MINT;
+          const output=process.env.OUTPUT_MINT;
+          const url=new URL('https://api.jup.ag/swap/v2/order');
+          url.searchParams.set('inputMint',input);
+          url.searchParams.set('outputMint',output);
+          url.searchParams.set('amount',process.env.INPUT_LAMPORTS);
+          (async()=>{
+            const controller=new AbortController();
+            const timer=setTimeout(()=>controller.abort(),13000);
+            let resp;
+            try{
+              resp=await fetch(url,{headers:{Accept:'application/json'},signal:controller.signal});
+            }finally{clearTimeout(timer);}
+            const raw=await resp.text();
+            let parsed;
+            try{parsed=JSON.parse(raw)}catch{parsed={text:raw.slice(0,180)}}
+            if(!resp.ok){
+              console.log('JUPITER_READ_ONLY_QUOTE_UNAVAILABLE='+JSON.stringify({
+                status:resp.status,code:parsed.errorCode||parsed.error||'UNKNOWN',
+                note:'Only a quote was requested; no transaction constructed or sent.'
+              }));
+              process.exitCode=2;
+              return;
+            }
+            const route={
+              inputMint:input,outputMint:output,
+              amountLamports:process.env.INPUT_LAMPORTS,
+              inAmount:parsed.inAmount,outAmount:parsed.outAmount,
+              router:parsed.router,priceImpactPct:parsed.priceImpactPct??null,
+              feeBps:parsed.feeBps??null,
+              routeLabels:(parsed.routePlan||[]).map(x=>x.swapInfo?.label||x.label).filter(Boolean).slice(0,8),
+              swapTransactionReturned:!!parsed.transaction,
+              expectedQuoteOnly:true,
+              broadcast:false
+            };
+            console.log('JUPITER_READ_ONLY_QUOTE_RESULT='+JSON.stringify(route));
+            if(!route.outAmount||BigInt(route.outAmount)<=0n)process.exitCode=3;
+            if(route.swapTransactionReturned){console.error('UNEXPECTED_UNSIGNED_TRANSACTION_RETURNED');process.exitCode=4}
+          })().catch(e=>{
+            const msg=String(e?.message||e);
+            console.error('JUPITER_QUOTE_FAILED='+msg.slice(0,140));
+            process.exitCode=1;
+          });
+          NODE
