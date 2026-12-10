@@ -20,9 +20,9 @@ jobs:
       NODE_ENV: test
       CI: 'true'
       JITO_ENABLED: 'false'
-      SESSION_DIR: ${{ runner.temp }}/bot-smoke-sessions
-      CUSTODY_JOURNAL_DIR: ${{ runner.temp }}/bot-smoke-journal
-      TRADE_JOURNAL_DIR: ${{ runner.temp }}/bot-smoke-trades
+      SESSION_DIR: /tmp/stance-bot-smoke-sessions
+      CUSTODY_JOURNAL_DIR: /tmp/stance-bot-smoke-journal
+      TRADE_JOURNAL_DIR: /tmp/stance-bot-smoke-trades
     steps:
       - name: Checkout actual bot source
         uses: actions/checkout@v4
