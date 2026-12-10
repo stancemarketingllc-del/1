@@ -36,7 +36,7 @@ jobs:
           if [ -z "${RPC_URL:-}" ]; then echo "RPC_URL=https://solana-rpc.publicnode.com" >> "$GITHUB_ENV"; fi
       - name: Install transaction library only
         run: cd target/src && npm ci --ignore-scripts --no-fund --no-audit
-      - name: Check wallet funding, precise live Jupiter order, and unsigned mainnet simulation
+      - name: Funded wallet · live Jupiter multi-hop route review · nonbroadcast simulation
         run: |
           cp scripts/jupiter-owner-wallet-mainnet-readiness.cjs target/src/qa-pilot-readiness.cjs
           cd target/src && node qa-pilot-readiness.cjs
