@@ -1,0 +1,47 @@
+name: Verify mainnet custody test settlement read only
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/live-custody-crosscheck.yml
+permissions:
+  contents: read
+jobs:
+  mainnet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Independently verify two wallet balances and signed transaction
+        run: |
+          node <<'JS'
+          const source='J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb';
+          const receiver='5p5xq2ziGg5LvXowe22WMSL8FC5LsB24xhexGdFqtR7t';
+          const signature='48hXmMhKhnxsecxzFREwYG1M5XEEGsPXvkPqwNMuS9BL3Mim55AfespBsrRqJERJvUoHeF68G4jHwTmR8LvDnZ73';
+          const urls=['https://api.mainnet-beta.solana.com','https://solana-rpc.publicnode.com'];
+          async function rpc(url,method,params){
+            const c=new AbortController(),t=setTimeout(()=>c.abort(),8000);
+            try{
+              const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},
+                body:JSON.stringify({jsonrpc:'2.0',id:1,method,params}),signal:c.signal});
+              if(!r.ok)throw Error('HTTP '+r.status);
+              const j=await r.json();if(j.error)throw Error(JSON.stringify(j.error));
+              return j.result;
+            }finally{clearTimeout(t);}
+          }
+          (async()=>{
+            for(const u of urls){
+              try{
+                const a=await rpc(u,'getBalance',[source,{commitment:'finalized'}]);
+                const b=await rpc(u,'getBalance',[receiver,{commitment:'finalized'}]);
+                let st;
+                try{st=(await rpc(u,'getSignatureStatuses',[[signature],{searchTransactionHistory:true}]))?.value?.[0]??null}
+                catch(e){st={lookupError:e.message};}
+                console.log('LIVE_CUSTODY_CROSSCHECK='+JSON.stringify({at:new Date().toISOString(),rpc:u,
+                  originalWallet:source,originalLamports:a.value,receiverWallet:receiver,receiverLamports:b.value,
+                  testSignature:signature,status:st,finalizedSlot:a.context.slot}));
+                return;
+              }catch(e){console.log('CHECK_RPC_UNAVAILABLE '+u+' '+e.message)}
+            }
+            throw Error('Unable to verify either wallet');
+          })().catch(e=>{console.error(e.message);process.exitCode=1;});
+          JS
