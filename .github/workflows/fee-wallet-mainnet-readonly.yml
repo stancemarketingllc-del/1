@@ -1,0 +1,82 @@
+name: Fee wallet mainnet balance (read-only)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/fee-wallet-mainnet-readonly.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  balance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Query finalized mainnet SOL balance and recent signatures, no transactions
+        shell: bash
+        env:
+          FEE_WALLET_ADDRESS: 5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s
+        run: |
+          node <<'JS'
+          const address=process.env.FEE_WALLET_ADDRESS;
+          const endpoints=[
+            'https://api.mainnet-beta.solana.com',
+            'https://api.mainnet.solana.com',
+            'https://solana-rpc.publicnode.com'
+          ];
+          async function rpc(url,method,params){
+            const controller=new AbortController();
+            const timeout=setTimeout(()=>controller.abort(),10000);
+            try{
+              const r=await fetch(url,{
+                method:'POST',headers:{'Content-Type':'application/json'},
+                body:JSON.stringify({jsonrpc:'2.0',id:1,method,params}),
+                signal:controller.signal
+              });
+              if(!r.ok)throw new Error('HTTP '+r.status);
+              const result=await r.json();
+              if(result.error)throw new Error(JSON.stringify(result.error));
+              if(!result.result)throw new Error('missing RPC result');
+              return result.result;
+            }finally{clearTimeout(timeout);}
+          }
+          (async()=>{
+            let live=false;
+            for(const url of endpoints){
+              try {
+                const b=await rpc(url,'getBalance',[address,{commitment:'finalized'}]);
+                if(!Number.isSafeInteger(b.value))throw Error('Invalid balance');
+                const info=await rpc(url,'getAccountInfo',[address,{encoding:'base64',commitment:'finalized'}]);
+                const data={
+                  check_time_utc:new Date().toISOString(),
+                  network:'solana-mainnet-beta',
+                  rpc_url:url,
+                  wallet:address,
+                  finalized_slot:b.context.slot,
+                  lamports:b.value,
+                  sol:b.value/1000000000,
+                  owner:info.value?.owner??null,
+                  executable:info.value?.executable??null
+                };
+                try{
+                  const signatures=await rpc(url,'getSignaturesForAddress',[address,{limit:5,commitment:'finalized'}]);
+                  data.recent_signatures=signatures.map(x=>({
+                    signature:x.signature,slot:x.slot,blockTime:x.blockTime,
+                    confirmationStatus:x.confirmationStatus,err:x.err
+                  }));
+                }catch(err){
+                  data.signature_lookup_error=String(err.message).slice(0,160);
+                }
+                console.log('FEE_WALLET_MAINNET_READONLY_RESULT='+JSON.stringify(data));
+                live=true;
+                break;
+              } catch(err) {
+                console.log('RPC_FAIL '+url+' '+String(err.message).slice(0,180));
+              }
+            }
+            if(!live){console.error('FEE_WALLET_BALANCE_NOT_VERIFIED');process.exitCode=1;}
+          })().catch(e=>{console.error(e);process.exitCode=1;});
+          JS
