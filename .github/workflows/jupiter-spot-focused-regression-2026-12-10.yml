@@ -1,0 +1,34 @@
+name: Stance Jupiter focused sell-fee and displayed-price regression
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/jupiter-spot-focused-regression-2026-12-10.yml]
+permissions:
+  contents: read
+jobs:
+  targeted:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Get exact owner bot development SHA, never deploy
+        run: |
+          git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git bot
+          sha="$(git -C bot rev-parse HEAD)"
+          echo "STANCE_FOCUSED_BOT_SHA=$sha"
+          test "$sha" = "cfae26adb63f230ef70db25be2ee131408a2b990"
+      - name: Install locked dependencies once without scripts
+        run: |
+          cd bot/src && npm ci --ignore-scripts --no-audit --no-fund
+          cd .. && npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify both TypeScript runtimes
+        run: |
+          cd bot/src && ./node_modules/.bin/tsc --noEmit --pretty false --project tsconfig.json
+          cd .. && ./node_modules/.bin/tsc --noEmit --pretty false
+      - name: Verify wallet-authorized buy sell fee limits and receipt logic
+        run: |
+          cd bot
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --silent --runTestsByPath tests/unit/jupiter-spot-flow.test.ts tests/unit/jupiter-spot-sell-receipt.test.ts tests/unit/jupiter-spot-phase-one.test.ts
