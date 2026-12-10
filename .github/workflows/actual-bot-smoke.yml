@@ -1,0 +1,75 @@
+name: Actual bot executable smoke and preflight (read-only)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/actual-bot-smoke.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  actual-bot-readonly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      RPC_URL: https://api.mainnet-beta.solana.com
+      DRY_RUN: 'true'
+      NODE_ENV: test
+      CI: 'true'
+      JITO_ENABLED: 'false'
+      SESSION_DIR: ${{ runner.temp }}/bot-smoke-sessions
+      CUSTODY_JOURNAL_DIR: ${{ runner.temp }}/bot-smoke-journal
+      TRADE_JOURNAL_DIR: ${{ runner.temp }}/bot-smoke-trades
+    steps:
+      - name: Checkout actual bot source
+        uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 00cf1fe49b373d2620e163fe38f5e5a7fb302a22
+          path: bot
+          persist-credentials: false
+      - name: Verify exact source revision
+        run: test "$(git -C bot rev-parse HEAD)" = 00cf1fe49b373d2620e163fe38f5e5a7fb302a22
+      - name: Install production bot dependencies
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Execute ACTUAL production preflight against Solana RPC (no keys, read-only)
+        working-directory: bot/src
+        run: |
+          timeout 90s node -r ts-node/register/transpile-only preflight.ts > /tmp/actual-bot-preflight.log 2>&1
+          cat /tmp/actual-bot-preflight.log
+          grep -q 'RPC connectivity - connected' /tmp/actual-bot-preflight.log
+          grep -q 'Recent blockhash - slot-valid blockhash' /tmp/actual-bot-preflight.log
+          grep -q '0 failed' /tmp/actual-bot-preflight.log
+      - name: Exercise ACTUAL CLI entrypoint startup with invalid menu selection (no trading)
+        working-directory: bot/src
+        run: |
+          set +e
+          printf '0\n' | timeout 70s node -r ts-node/register/transpile-only index.ts > /tmp/actual-bot-cli.log 2>&1
+          rc=$?
+          set -e
+          tail -75 /tmp/actual-bot-cli.log
+          echo "CLI_EXIT_STATUS=$rc"
+          test "$rc" -eq 0
+          grep -q 'Provider initialized.' /tmp/actual-bot-cli.log
+          grep -q 'Invalid option. Exiting...' /tmp/actual-bot-cli.log
+      - name: Execute ACTUAL sessionRunner with missing session file (must fail before any trading)
+        working-directory: bot/src
+        run: |
+          set +e
+          timeout 35s node -r ts-node/register/transpile-only sessionRunner.ts --session-file missing_test_session.json > /tmp/actual-bot-runner.log 2>&1
+          rc=$?
+          set -e
+          cat /tmp/actual-bot-runner.log
+          echo "SESSION_RUNNER_EXIT_STATUS=$rc"
+          test "$rc" -ne 0
+          grep -q 'session file not found' /tmp/actual-bot-runner.log
+      - name: Verify production entrypoint checks were actually executed
+        run: |
+          test -s /tmp/actual-bot-preflight.log
+          test -s /tmp/actual-bot-cli.log
+          test -s /tmp/actual-bot-runner.log
+          echo 'ACTUAL_BOT_ENTRYPOINTS_SMOKE_COMPLETED'
