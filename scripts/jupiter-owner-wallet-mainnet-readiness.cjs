@@ -6,7 +6,8 @@ require.extensions['.ts']=(mod,filename)=>{
    module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020,esModuleInterop:true
  }}).outputText,filename);
 };
-const {Connection,PublicKey}=require('@solana/web3.js');
+const {Connection,PublicKey,VersionedTransaction,SystemProgram}=require('@solana/web3.js');
+const {ASSOCIATED_TOKEN_PROGRAM_ID,TOKEN_PROGRAM_ID,TOKEN_2022_PROGRAM_ID,getAssociatedTokenAddressSync}=require('@solana/spl-token');
 const {prepareStandaloneJupiterOrder}=require('./jupiterOrder.ts');
 const {reviewStandaloneJupiterInstructions}=require('./jupiterInstructionPolicy.ts');
 const {simulateStandaloneJupiterOrder}=require('./jupiterOrderSimulation.ts');
@@ -32,6 +33,30 @@ const safe=e=>String(e?.message||e).replace(/https?:\/\/\S+/g,'[redacted]').slic
  for(let attempt=1;attempt<=2;attempt++){
    const order=await prepareStandaloneJupiterOrder(req);
    try{
+     const tx=VersionedTransaction.deserialize(Buffer.from(order.transactionBase64,'base64'));
+     const tables=[];
+     for(const lookup of tx.message.addressTableLookups){
+       const a=await conn.getAddressLookupTable(lookup.accountKey);
+       if(a.value)tables.push(a.value);
+     }
+     const keys=tx.message.getAccountKeys({addressLookupTableAccounts:tables}).keySegments().flat().map(x=>x.toBase58());
+     const ataIxs=tx.message.compiledInstructions.filter(ix=>keys[ix.programIdIndex]===ASSOCIATED_TOKEN_PROGRAM_ID.toBase58());
+     const details=ataIxs.map(ix=>{
+       const a=Array.from(ix.accountKeyIndexes).map(i=>keys[i]), data=Array.from(ix.data);
+       let computed=null;
+       try {
+         const program=a[5]===TOKEN_2022_PROGRAM_ID.toBase58()?TOKEN_2022_PROGRAM_ID:TOKEN_PROGRAM_ID;
+         computed=getAssociatedTokenAddressSync(new PublicKey(a[3]),new PublicKey(wallet),false,program).toBase58();
+       }catch{}
+       return {accountCount:a.length,data,
+         payerMatches:a[0]===wallet, ownerMatches:a[2]===wallet,
+         associatedAccountMatches:a[1]===computed,
+         mint:a[3], allowedMint:[SOL,token].includes(a[3]),
+         systemMatches:a[4]===SystemProgram.programId.toBase58(),
+         tokenProgram:a[5],derivedATA:computed,
+         actualATA:a[1],owner:a[2],payer:a[0],extraAccounts:a.slice(6)};
+     });
+     console.log('QA_ATA_LAYOUT='+JSON.stringify({attempt,router:order.router,details}));
      const inspection=await reviewStandaloneJupiterInstructions(order,conn);
      const sim=await simulateStandaloneJupiterOrder(order,conn);
      const result={
