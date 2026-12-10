@@ -1,0 +1,107 @@
+name: Actual bot against configured RPCs only (read-only)
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/configured-bot-rpc-verification.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  actual-bot-configured-rpc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      RPC_URL_2: ${{ secrets.RPC_URL_2 }}
+      RPC_URL_3: ${{ secrets.RPC_URL_3 }}
+      RPC_URL_FALLBACK_1: ${{ secrets.RPC_URL_FALLBACK_1 }}
+      RPC_URL_FALLBACK_2: ${{ secrets.RPC_URL_FALLBACK_2 }}
+      TOKEN_ADDRESS: ${{ secrets.TOKEN_ADDRESS }}
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'false'
+      CI: 'true'
+      NODE_ENV: test
+      SESSION_DIR: /tmp/stance-configured-rpc-test-sessions
+      CUSTODY_JOURNAL_DIR: /tmp/stance-configured-rpc-test-journal
+    steps:
+      - name: Checkout actual bot development revision
+        uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 204a6498c678fb2f273518d0437805a753c7250c
+          path: bot
+          persist-credentials: false
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Ensure actual configured RPC is available; never substitute public endpoint
+        shell: bash
+        run: |
+          if [[ -z "${RPC_URL:-}" ]]; then
+            echo "CONFIGURED_RPC_UNAVAILABLE: Stance Actions has no RPC_URL secret. This repository checkout excludes the local .env file."
+            echo "No public RPC will be used. No network calls, wallet signatures, or trades were made."
+            exit 2
+          fi
+          for key in RPC_URL RPC_URL_2 RPC_URL_3 RPC_URL_FALLBACK_1 RPC_URL_FALLBACK_2; do
+            value="${!key:-}"
+            if [[ -n "$value" ]]; then echo "::add-mask::$value"; echo "RPC_CONFIG_PRESENT=$key"; fi
+          done
+          echo "CONFIGURED_RPC_PREFLIGHT_ENABLED"
+
+      - name: Install actual bot dependencies
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Compile actual bot TypeScript
+        working-directory: bot/src
+        run: ./node_modules/.bin/tsc --noEmit --project tsconfig.json
+
+      - name: Execute actual production preflight with configured RPCs
+        working-directory: bot/src
+        shell: bash
+        run: |
+          if [[ -z "${TOKEN_ADDRESS:-}" ]]; then
+            export TOKEN_ADDRESS="DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"
+            echo "TOKEN_SOURCE=public_bonk_market_for_read_only_check"
+          else
+            echo "TOKEN_SOURCE=configured_token_address"
+          fi
+          set -o pipefail
+          timeout 90s node -r ts-node/register/transpile-only preflight.ts 2>&1 | tee /tmp/configured-bot-preflight.log
+          grep -q "RPC connectivity - connected" /tmp/configured-bot-preflight.log
+          grep -q "Recent blockhash - slot-valid blockhash" /tmp/configured-bot-preflight.log
+          grep -q "0 failed" /tmp/configured-bot-preflight.log
+          echo ACTUAL_BOT_CONFIGURED_RPC_PREFLIGHT_PASSED
+
+      - name: Call real bot Raydium SDK transaction builder over configured RPC, without broadcast
+        working-directory: bot/src
+        shell: bash
+        run: |
+          timeout 95s node -r ts-node/register/transpile-only - <<'NODE'
+          const {Keypair,VersionedTransaction}=require('@solana/web3.js');
+          const bs58=require('bs58');
+          const RaydiumSwap=require('./RaydiumSwap').default;
+          const {getPoolInfoForToken}=require('./pool-keys');
+          (async()=>{
+            const mint='DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
+            const pool=await getPoolInfoForToken(mint);
+            if(!pool||pool.poolType!=='CLMM')throw Error('NO_VALIDATED_CLMM_POOL');
+            const key=Keypair.generate();
+            const adapter=await RaydiumSwap.create(bs58.encode(key.secretKey));
+            const tx=await adapter.buildTx('buy',0.001,mint,pool.poolInfo,pool.poolType,0.01);
+            if(!(tx instanceof VersionedTransaction))throw Error('REAL_BOT_BUILDER_BAD_RETURN');
+            if(tx.signatures.length<1||!tx.message.staticAccountKeys[0]?.equals(key.publicKey))
+              throw Error('REAL_BOT_BUILDER_WRONG_SIGNER');
+            console.log('ACTUAL_BOT_BUILDTX_CONFIGURED_RPC_PASS='+JSON.stringify({
+              poolId:pool.poolId,kind:pool.poolType,
+              txBytes:tx.serialize().length,instructions:tx.message.compiledInstructions.length,
+              noBroadcast:true,noFundedKey:true,realSolSpent:0
+            }));
+          })().catch(error=>{console.error('ACTUAL_BOT_BUILDTX_CONFIGURED_RPC_FAIL '+error.message);process.exitCode=1});
+          NODE
