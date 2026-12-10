@@ -1,0 +1,123 @@
+name: Actual bot token-route verification (no broadcast)
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/token-route-acceptance.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-user-token-with-real-bot:
+    runs-on: ubuntu-latest
+    environment:
+      name: ENV
+    timeout-minutes: 7
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      RPC_URL_2: ${{ secrets.RPC_URL_2 }}
+      RPC_URL_3: ${{ secrets.RPC_URL_3 }}
+      RPC_URL_FALLBACK_1: ${{ secrets.RPC_URL_FALLBACK_1 }}
+      RPC_URL_FALLBACK_2: ${{ secrets.RPC_URL_FALLBACK_2 }}
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'false'
+      CI: 'true'
+      NODE_ENV: test
+      TEST_TOKEN_MINT: J8xJDFv4WL4JaFqWqiEwmE5NY44mYcCH7ZxjxmeJJXbU
+    steps:
+      - name: Checkout exact real bot implementation (no private keys)
+        uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 204a6498c678fb2f273518d0437805a753c7250c
+          path: bot
+          persist-credentials: false
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Verify private RPCs are configured, never substitute public providers
+        shell: bash
+        run: |
+          if [[ -z "${RPC_URL:-}" ]]; then echo "TOKEN_TEST_BLOCKED_MISSING_CONFIGURED_RPC"; exit 2; fi
+          for key in RPC_URL RPC_URL_2 RPC_URL_3 RPC_URL_FALLBACK_1 RPC_URL_FALLBACK_2; do
+            val="${!key:-}"; if [[ -n "$val" ]]; then echo "::add-mask::$val"; fi
+          done
+          echo TOKEN_TEST_RPC_ENVIRONMENT_PRESENT
+
+      - name: Install bot production dependencies
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Run REAL bot market detection and on-chain mint validation
+        working-directory: bot/src
+        shell: bash
+        run: |
+          timeout 110s node -r ts-node/register/transpile-only - <<'NODE'
+          const {Keypair,VersionedTransaction,PublicKey,Connection}=require('@solana/web3.js');
+          const bs58=require('bs58');
+          const axios=require('axios');
+          const crypto=require('crypto');
+          const {getPoolInfoForToken}=require('./pool-keys');
+          const RaydiumSwap=require('./RaydiumSwap').default;
+          const {swapConfig}=require('./swapConfig');
+          const mint=process.env.TEST_TOKEN_MINT;
+          const WSOL='So11111111111111111111111111111111111111112';
+          const safeError=(e)=>String(e?.message||e).replace(/https?:\\/\\/\\S+/g,'<rpc-redacted>').slice(0,260);
+          (async()=>{
+            const mintKey=new PublicKey(mint);
+            if(mintKey.toBase58()!==mint)throw Error('INVALID_MINT_KEY');
+            const conn=await require('./RaydiumSwap').createConnection();
+            const info=await conn.getParsedAccountInfo(mintKey,'confirmed');
+            if(!info.value)throw Error('MINT_NOT_FOUND_ON_SOLANA_MAINNET');
+            if(!info.value.data?.parsed||info.value.data.parsed.type!=='mint')
+              throw Error('ADDRESS_EXISTS_BUT_NOT_A_TOKEN_MINT');
+            const mintData=info.value.data.parsed.info;
+            const mintMeta={mint,ownerProgram:info.value.owner.toBase58(),decimals:mintData.decimals,
+              supply:mintData.supply,mintAuthorityPresent:mintData.mintAuthority!==null,
+              freezeAuthorityPresent:mintData.freezeAuthority!==null,
+              isInitialized:mintData.isInitialized};
+            console.log('ACTUAL_BOT_TARGET_MINT_ONCHAIN='+JSON.stringify(mintMeta));
+            if(!mintData.isInitialized)throw Error('MINT_UNINITIALIZED');
+            try{
+              const data=(await axios.get('https://api.dexscreener.com/latest/dex/tokens/'+mint,{timeout:10000})).data;
+              const summary=(Array.isArray(data?.pairs)?data.pairs:[])
+                .filter(p=>p.chainId==='solana'&&p.baseToken?.address===mint)
+                .slice(0,8).map(p=>({
+                  dexId:p.dexId,pairAddress:p.pairAddress,quoteMint:p.quoteToken?.address,
+                  liquidityUsd:p.liquidity?.usd??null,pairCreatedAt:p.pairCreatedAt??null,
+                }));
+              console.log('TARGET_MINT_DEX_MARKETS='+JSON.stringify(summary));
+            }catch(e){console.log('TARGET_MINT_DEX_METADATA_UNAVAILABLE='+safeError(e));}
+            const pool=await getPoolInfoForToken(mint);
+            if(!pool){
+              console.error('ACTUAL_BOT_ROUTE_UNSUPPORTED: pool-keys.ts found no verified SOL-quoted Pump.fun/PumpSwap or Raydium market for supplied token');
+              process.exitCode=3;
+              return;
+            }
+            console.log('ACTUAL_BOT_VERIFIED_ROUTE='+JSON.stringify({
+              mint,poolType:pool.poolType,poolId:pool.poolId,pumpStage:pool.pumpStage??null
+            }));
+            const temp=Keypair.generate();
+            const instance=await RaydiumSwap.create(bs58.encode(temp.secretKey));
+            const tx=await instance.buildTx('buy',0.001,mint,pool.poolInfo,pool.poolType,0.01);
+            if(!(tx instanceof VersionedTransaction))throw Error('BOT_BUILDER_NOT_V0');
+            if(!tx.message.staticAccountKeys[0]?.equals(temp.publicKey))throw Error('BOT_UNEXPECTED_SIGNER');
+            const publicDer=Buffer.concat([
+              Buffer.from('302a300506032b6570032100','hex'),temp.publicKey.toBuffer()
+            ]);
+            const verifier=crypto.createPublicKey({format:'der',type:'spki',key:publicDer});
+            if(!crypto.verify(null,Buffer.from(tx.message.serialize()),verifier,
+              Buffer.from(tx.signatures[0])))throw Error('BOT_TX_SIGNATURE_VERIFICATION_FAILED');
+            const bytes=tx.serialize().length;
+            console.log('ACTUAL_BOT_USER_TOKEN_BUILD_PASS='+JSON.stringify({
+              mint,poolType:pool.poolType,poolId:pool.poolId,serializedBytes:bytes,
+              compiledInstructions:tx.message.compiledInstructions.length,
+              signatureVerified:true,broadcast:false,realSolSpent:0
+            }));
+          })().catch(e=>{console.error('ACTUAL_BOT_USER_TOKEN_CHECK_FAILED='+safeError(e));process.exitCode=1});
+          NODE
