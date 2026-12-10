@@ -77,42 +77,68 @@ jobs:
           test "$rc" -ne 0
           grep -q 'ROTATION_INCOMPLETE' /tmp/bot-incomplete-session.log
 
-      - name: Run actual bot interactive entrypoint in real pseudo-terminal, choose invalid option
+      - name: Run actual bot Raydium CLMM SDK builder, ephemeral wallet, no broadcast
+        working-directory: bot/src
+        run: |
+          timeout 95s node -r ts-node/register/transpile-only - <<'NODE'
+          const { Keypair,VersionedTransaction } = require('@solana/web3.js');
+          const bs58=require('bs58');
+          const RaydiumSwap=require('./RaydiumSwap').default;
+          const {getPoolInfoForToken}=require('./pool-keys');
+          const {swapConfig}=require('./swapConfig');
+          (async()=>{
+            const mint='DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
+            const pool=await getPoolInfoForToken(mint);
+            if(!pool||pool.poolType!=='CLMM')throw Error('BOT_NO_VERIFIED_CLMM_POOL');
+            const ephemeral=Keypair.generate();
+            const adapter=new RaydiumSwap(swapConfig.RPC_URL,bs58.encode(ephemeral.secretKey));
+            const tx=await adapter.buildTx('buy',0.001,mint,pool.poolInfo,pool.poolType,0.01);
+            if(!(tx instanceof VersionedTransaction))throw Error('BOT_BUILDER_NOT_V0');
+            if(tx.signatures.length<1||tx.message.staticAccountKeys[0].toBase58()!==ephemeral.publicKey.toBase58())throw Error('BOT_BUILDER_BAD_SIGNER');
+            console.log('BOT_REAL_RAYDIUM_BUILDTX_PASS='+JSON.stringify({
+              poolType:pool.poolType,poolId:pool.poolId,txBytes:tx.serialize().length,
+              signer:ephemeral.publicKey.toBase58(),instructions:tx.message.compiledInstructions.length,
+              broadcast:false,realSolSpent:0
+            }));
+          })().catch(e=>{console.error('BOT_REAL_RAYDIUM_BUILDTX_FAIL '+e.stack);process.exitCode=1});
+          NODE
+
+      - name: Run actual bot interactive entrypoint in controlling pseudo-terminal
         working-directory: bot/src
         run: |
           python3 - <<'PY'
-          import os,pty,subprocess,select,time,sys
-          master,slave=pty.openpty()
-          cmd=["node","-r","ts-node/register/transpile-only","index.ts"]
-          child=subprocess.Popen(cmd,stdin=slave,stdout=slave,stderr=slave,start_new_session=True)
-          os.close(slave)
-          end=time.monotonic()+26
-          transcript=bytearray()
+          import os, pty, select, signal, time
+          pid,master=pty.fork()
+          if pid==0:
+              os.execvp("node",["node","-r","ts-node/register/transpile-only","index.ts"])
           sent=False
+          result=None
+          text=bytearray()
+          deadline=time.monotonic()+25
           try:
-              while time.monotonic()<end and child.poll() is None:
-                  ready,_,_=select.select([master],[],[],0.3)
+              while time.monotonic()<deadline:
+                  ready,_,_=select.select([master],[],[],0.25)
                   if ready:
-                      try:
-                          data=os.read(master,4096)
-                      except OSError:
-                          break
-                      if not data:
-                          break
-                      transcript.extend(data)
-                      if b"Choose Number:" in transcript and not sent:
+                      try: buf=os.read(master,4096)
+                      except OSError: buf=b""
+                      if buf: text.extend(buf)
+                      if b"Choose Number:" in text and not sent:
                           os.write(master,b"0\r")
                           sent=True
-              if child.poll() is None:
-                  child.terminate()
-                  try: child.wait(timeout=2)
-                  except subprocess.TimeoutExpired: child.kill(); child.wait()
-              output=transcript.decode('utf-8','replace')
-              print(output[-5000:])
-              print('BOT_CLI_EXIT_CODE',child.returncode)
-              print('BOT_CLI_MENU_RECEIVED',sent)
-              if not sent or "Invalid option. Exiting" not in output or child.returncode!=0:
-                  raise SystemExit('Actual bot CLI interactive startup did not complete cleanly')
+                  done,status=os.waitpid(pid,os.WNOHANG)
+                  if done:
+                      result=os.waitstatus_to_exitcode(status)
+                      break
+              if result is None:
+                  os.kill(pid,signal.SIGTERM)
+                  _,status=os.waitpid(pid,0)
+                  result=os.waitstatus_to_exitcode(status)
+              out=text.decode('utf8','replace')
+              print(out[-4000:])
+              print("BOT_REAL_CLI_EXIT="+str(result))
+              print("BOT_REAL_CLI_MENU_REACHED="+str(sent))
+              if not sent or result!=0 or "Invalid option. Exiting" not in out:
+                  raise SystemExit("BOT_REAL_CLI_DID_NOT_COMPLETE")
           finally:
               os.close(master)
           PY
