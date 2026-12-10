@@ -43,15 +43,21 @@ jobs:
       - name: Ensure actual configured RPC is available; never substitute public endpoint
         shell: bash
         run: |
-          if [[ -z "${RPC_URL:-}" ]]; then
-            echo "CONFIGURED_RPC_UNAVAILABLE: Stance Actions has no RPC_URL secret. This repository checkout excludes the local .env file."
-            echo "No public RPC will be used. No network calls, wallet signatures, or trades were made."
-            exit 2
-          fi
+          echo "ACTIONS_REPOSITORY=$GITHUB_REPOSITORY"
           for key in RPC_URL RPC_URL_2 RPC_URL_3 RPC_URL_FALLBACK_1 RPC_URL_FALLBACK_2; do
             value="${!key:-}"
-            if [[ -n "$value" ]]; then echo "::add-mask::$value"; echo "RPC_CONFIG_PRESENT=$key"; fi
+            if [[ -n "$value" ]]; then
+              echo "::add-mask::$value"
+              echo "RPC_CONFIG_PRESENT=$key"
+            else
+              echo "RPC_CONFIG_MISSING=$key"
+            fi
           done
+          if [[ -z "${RPC_URL:-}" ]]; then
+            echo "CONFIGURED_RPC_UNAVAILABLE: this Actions job has no RPC_URL secret."
+            echo "No fallback to public endpoints, no network calls, no signing, no trades."
+            exit 2
+          fi
           echo "CONFIGURED_RPC_PREFLIGHT_ENABLED"
 
       - name: Install actual bot dependencies
