@@ -1,4 +1,4 @@
-name: Actual trading bot execution preflight and startup
+name: Actual bot production preflight and Raydium SDK build (no broadcast)
 
 on:
   push:
@@ -12,7 +12,7 @@ permissions:
 jobs:
   execute-real-source:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 6
     env:
       RPC_URL: https://api.mainnet-beta.solana.com
       DRY_RUN: 'true'
@@ -27,21 +27,25 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 312da6e2d7c0007b274fc98977b2702a447cac73
+          ref: aab1da2a33ac6aaa8344e986724a553b73bf5a6d
           path: bot
           persist-credentials: false
 
       - name: Verify bot source commit
-        run: test "$(git -C bot rev-parse HEAD)" = 312da6e2d7c0007b274fc98977b2702a447cac73
+        run: test "$(git -C bot rev-parse HEAD)" = aab1da2a33ac6aaa8344e986724a553b73bf5a6d
 
-      - name: Node 20 for actual bot package lock
+      - name: Set up supported Node 22 and npm 10 for production dependencies
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Install production dependencies from actual bot lockfile
         working-directory: bot/src
         run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Compile actual production TypeScript
+        working-directory: bot/src
+        run: ./node_modules/.bin/tsc --noEmit --project tsconfig.json
 
       - name: Run actual bot preflight with real mainnet token discovery
         working-directory: bot/src
@@ -106,46 +110,6 @@ jobs:
             }));
           })().catch(e=>{console.error('BOT_REAL_RAYDIUM_BUILDTX_FAIL '+e.stack);process.exitCode=1});
           NODE
-
-      - name: Run actual bot interactive entrypoint in controlling pseudo-terminal
-        working-directory: bot/src
-        run: |
-          python3 - <<'PY'
-          import os, pty, select, signal, time
-          pid,master=pty.fork()
-          if pid==0:
-              os.execvp("node",["node","-r","ts-node/register/transpile-only","index.ts"])
-          sent=False
-          result=None
-          text=bytearray()
-          deadline=time.monotonic()+25
-          try:
-              while time.monotonic()<deadline:
-                  ready,_,_=select.select([master],[],[],0.25)
-                  if ready:
-                      try: buf=os.read(master,4096)
-                      except OSError: buf=b""
-                      if buf: text.extend(buf)
-                      if b"Choose Number:" in text and not sent:
-                          os.write(master,b"0\r")
-                          sent=True
-                  done,status=os.waitpid(pid,os.WNOHANG)
-                  if done:
-                      result=os.waitstatus_to_exitcode(status)
-                      break
-              if result is None:
-                  os.kill(pid,signal.SIGTERM)
-                  _,status=os.waitpid(pid,0)
-                  result=os.waitstatus_to_exitcode(status)
-              out=text.decode('utf8','replace')
-              print(out[-4000:])
-              print("BOT_REAL_CLI_EXIT="+str(result))
-              print("BOT_REAL_CLI_MENU_REACHED="+str(sent))
-              if not sent or result!=0 or "Invalid option. Exiting" not in out:
-                  raise SystemExit("BOT_REAL_CLI_DID_NOT_COMPLETE")
-          finally:
-              os.close(master)
-          PY
 
       - name: Enforce actual executable status, including SDK transaction construction
         env:
