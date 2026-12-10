@@ -1,0 +1,38 @@
+name: Stance owner wallet pilot mainnet readiness — no trade
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/jupiter-owner-wallet-readiness.yml]
+permissions:
+  contents: read
+jobs:
+  owner-pilot-readiness:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment:
+      name: ENV
+    env:
+      JUPITER_SPOT_EXECUTION_ENABLED: 'false'
+      DRY_RUN: 'true'
+      RPC_URL: ${{ secrets.RPC_URL }}
+      JUPITER_API_KEY: ${{ secrets.JUPITER_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Fetch proven development source, not production
+        run: |
+          git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
+          test "$(git -C target rev-parse HEAD)" = 69566215e3e622802e6399bce9c65ff66b69cf7d
+      - name: Mask RPC URLs and API token
+        run: |
+          if [ -n "${RPC_URL:-}" ]; then echo "::add-mask::$RPC_URL"; fi
+          if [ -n "${JUPITER_API_KEY:-}" ]; then echo "::add-mask::$JUPITER_API_KEY"; fi
+          if [ -z "${RPC_URL:-}" ]; then echo "RPC_URL=https://solana-rpc.publicnode.com" >> "$GITHUB_ENV"; fi
+      - name: Install transaction library only
+        run: cd target/src && npm ci --ignore-scripts --no-fund --no-audit
+      - name: Check wallet funding, precise live Jupiter order, and unsigned mainnet simulation
+        run: |
+          cp scripts/jupiter-owner-wallet-mainnet-readiness.cjs target/src/qa-pilot-readiness.cjs
+          cd target/src && node qa-pilot-readiness.cjs
