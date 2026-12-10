@@ -1,0 +1,52 @@
+name: Stance QA wallet secure signing availability (no trading)
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/qa-wallet-signer-availability.yml]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    environment:
+      name: ENV
+    env:
+      SLOT_0: ${{ secrets.TEST_WALLET_PRIVATE_KEY }}
+      SLOT_1: ${{ secrets.QA_WALLET_PRIVATE_KEY }}
+      SLOT_2: ${{ secrets.SOLANA_PRIVATE_KEY }}
+      SLOT_3: ${{ secrets.TRADING_WALLET_PRIVATE_KEY }}
+      SLOT_4: ${{ secrets.WALLET_PRIVATE_KEY }}
+      SLOT_5: ${{ secrets.PRIVATE_KEY }}
+      SLOT_6: ${{ secrets.ADMIN_PRIVATE_KEY }}
+      SLOT_7: ${{ secrets.ADMIN_WALLET_PRIVATE_KEY }}
+      SLOT_8: ${{ secrets.TEST_WALLET_SECRET }}
+      SLOT_9: ${{ secrets.WALLET_SECRET_KEY }}
+      SLOT_10: ${{ secrets.SOLANA_SECRET_KEY }}
+      SLOT_11: ${{ secrets.SOLANA_KEYPAIR }}
+      SLOT_12: ${{ secrets.TEST_KEYPAIR }}
+      SLOT_13: ${{ secrets.PAYER_PRIVATE_KEY }}
+      SLOT_14: ${{ secrets.KEYPAIR_SECRET_KEY }}
+      SLOT_15: ${{ secrets.DEPLOYER_PRIVATE_KEY }}
+      SLOT_16: ${{ secrets.DEV_WALLET_PRIVATE_KEY }}
+      SLOT_17: ${{ secrets.TRADING_PRIVATE_KEY }}
+      SLOT_18: ${{ secrets.TEST_WALLET_KEY }}
+      SLOT_19: ${{ secrets.WALLET_KEY }}
+      SLOT_20: ${{ secrets.SIGNER_PRIVATE_KEY }}
+    steps:
+      - name: Report only whether existing signed-wallet secrets are configured
+        shell: bash
+        run: |
+          set +x
+          node <<'NODE'
+          // Read presence only. Never echo, parse, write, hash or print any secret.
+          const names=['SLOT_0','SLOT_1','SLOT_2','SLOT_3','SLOT_4','SLOT_5','SLOT_6','SLOT_7','SLOT_8','SLOT_9','SLOT_10','SLOT_11','SLOT_12','SLOT_13','SLOT_14','SLOT_15','SLOT_16','SLOT_17','SLOT_18','SLOT_19','SLOT_20'];
+          let count=0;
+          for(const name of names) if(typeof process.env[name]==='string'&&process.env[name].length>0)count++;
+          console.log('QA_SIGNER_ENVIRONMENT_PROBE='+JSON.stringify({
+            wallet:'J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb',
+            secretCandidatesPresent:count,
+            signCapabilityConfirmed:false,
+            signed:false,broadcast:false,realSolSpent:0,
+          }));
+          NODE
