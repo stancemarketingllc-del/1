@@ -7,7 +7,7 @@ import * as os from 'os';
 import * as fs from 'fs';
 import * as path from 'path';
 import bs58 from 'bs58';
-import { start } from 'solana-bankrun';
+const { start } = require(path.resolve(__dirname, '../../../qa/runtime/node_modules/solana-bankrun')) as { start: (...args: any[]) => Promise<any> };
 import { Keypair, SystemProgram, Transaction } from '@solana/web3.js';
 import { submitCustodyTransfer } from '../../src/custodySettlement';
 import { listCustodyJournal, reconcileCustodyJournal } from '../../src/custodyJournal';
