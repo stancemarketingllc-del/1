@@ -1,0 +1,17 @@
+{
+  "runId": "48601131835",
+  "stage": 1,
+  "nonce": "ed69ae87e92d70954d078949621e0f2a",
+  "network": "mainnet-beta",
+  "payer": "J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb",
+  "recipient": "5p5xq2ziGg5LvXowe22WMSL8FC5LsB24xhexGdFqtR7t",
+  "blockhash": "GUvkjCvbjnspM9cgr1KU8Jws837bangtqnV1fAZWttYz",
+  "lamports": 5000000,
+  "expectedFee": 5000,
+  "lastValidBlockHeight": 457886279,
+  "createdAt": "2026-12-10T17:09:22.296Z",
+  "before": {
+    "payerLamports": 60000000,
+    "recipientLamports": 0
+  }
+}
