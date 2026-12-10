@@ -48,18 +48,6 @@ jobs:
           grep -q 'RPC connectivity - connected' /tmp/actual-bot-preflight.log
           grep -q 'Recent blockhash - slot-valid blockhash' /tmp/actual-bot-preflight.log
           grep -q '0 failed' /tmp/actual-bot-preflight.log
-      - name: Exercise ACTUAL CLI entrypoint startup with invalid menu selection (no trading)
-        working-directory: bot/src
-        run: |
-          set +e
-          printf '0\n' | timeout 70s node -r ts-node/register/transpile-only index.ts > /tmp/actual-bot-cli.log 2>&1
-          rc=$?
-          set -e
-          tail -75 /tmp/actual-bot-cli.log
-          echo "CLI_EXIT_STATUS=$rc"
-          test "$rc" -eq 0
-          grep -q 'Provider initialized.' /tmp/actual-bot-cli.log
-          grep -q 'Invalid option. Exiting...' /tmp/actual-bot-cli.log
       - name: Execute ACTUAL sessionRunner with missing session file (must fail before any trading)
         working-directory: bot/src
         run: |
@@ -71,6 +59,18 @@ jobs:
           echo "SESSION_RUNNER_EXIT_STATUS=$rc"
           test "$rc" -ne 0
           grep -q 'session file not found' /tmp/actual-bot-runner.log
+      - name: Exercise ACTUAL CLI entrypoint startup with invalid menu selection (no trading)
+        working-directory: bot/src
+        run: |
+          set +e
+          printf '0\n' | script -q -e -c 'timeout 70s node -r ts-node/register/transpile-only index.ts' /dev/null > /tmp/actual-bot-cli.log 2>&1
+          rc=$?
+          set -e
+          tail -75 /tmp/actual-bot-cli.log
+          echo "CLI_EXIT_STATUS=$rc"
+          test "$rc" -eq 0
+          grep -q 'Provider initialized.' /tmp/actual-bot-cli.log
+          grep -q 'Invalid option. Exiting...' /tmp/actual-bot-cli.log
       - name: Verify production entrypoint checks were actually executed
         run: |
           test -s /tmp/actual-bot-preflight.log
