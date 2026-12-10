@@ -23,7 +23,7 @@ jobs:
       - name: Fetch exact unreleased trading source
         run: |
           git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
-          test "$(git -C target rev-parse HEAD)" = "8adab2f79f75e473562cfb01c12895fbaacd5c7c"
+          test "$(git -C target rev-parse HEAD)" = "6a21b69ba25daebbefe54b1f732fb12b47966cc8"
       - name: Mask endpoint and install just trading dependencies
         run: |
           if [ -n "${RPC_URL:-}" ]; then
