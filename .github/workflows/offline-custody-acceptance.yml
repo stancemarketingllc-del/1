@@ -1,0 +1,67 @@
+name: Trading bot offline custody acceptance
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/offline-custody-acceptance.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  offline-validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      DRY_RUN: 'true'
+      NODE_ENV: test
+      CI: 'true'
+    steps:
+      - name: Checkout exact trading-bot commit (read-only, public source)
+        uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 00cf1fe49b373d2620e163fe38f5e5a7fb302a22
+          path: bot
+          persist-credentials: false
+
+      - name: Verify pinned source commit
+        run: test "$(git -C bot rev-parse HEAD)" = "00cf1fe49b373d2620e163fe38f5e5a7fb302a22"
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install bot dependencies without executing lifecycle scripts
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Install offline Jest dependencies without lifecycle scripts
+        working-directory: bot
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: TypeScript compile check
+        id: typecheck
+        continue-on-error: true
+        working-directory: bot/src
+        run: ./node_modules/.bin/tsc --noEmit --project tsconfig.json
+
+      - name: Execute all unit tests with offline safeguards
+        id: unit
+        continue-on-error: true
+        working-directory: bot
+        run: ./node_modules/.bin/jest --config jest.config.js --runInBand
+
+      - name: Enforce both typecheck and unit-test results
+        if: always()
+        env:
+          TYPECHECK_OUTCOME: ${{ steps.typecheck.outcome }}
+          UNIT_OUTCOME: ${{ steps.unit.outcome }}
+        run: |
+          echo "Typecheck: $TYPECHECK_OUTCOME"
+          echo "Unit tests: $UNIT_OUTCOME"
+          test "$TYPECHECK_OUTCOME" = success
+          test "$UNIT_OUTCOME" = success
