@@ -10,7 +10,43 @@ permissions:
   contents: read
 
 jobs:
+  discover-rpc-environment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      selected_name: ${{ steps.find.outputs.selected_name }}
+    steps:
+      - name: Read environment names only, without reading any secrets
+        id: find
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          node <<'NODE'
+          (async()=>{
+            const repo=process.env.GITHUB_REPOSITORY;
+            const response=await fetch('https://api.github.com/repos/'+repo+'/environments?per_page=100',{
+              headers:{Accept:'application/vnd.github+json',
+                Authorization:'Bearer '+process.env.GH_TOKEN,
+                'X-GitHub-Api-Version':'2022-11-28',
+                'User-Agent':'stance-rpc-env-discovery'}
+            });
+            if(!response.ok)throw Error('ENVIRONMENT_METADATA_READ_FAILED_HTTP_'+response.status);
+            const result=await response.json();
+            const names=(result.environments||[]).map(e=>e.name);
+            console.log('EXISTING_GITHUB_ENVIRONMENTS='+JSON.stringify(names));
+            if(names.length!==1)throw Error('EXPECTED_ONE_ENVIRONMENT_BUT_FOUND_'+names.length+
+              ': do not guess an environment name');
+            require('fs').appendFileSync(process.env.GITHUB_OUTPUT,
+              'selected_name='+names[0]+'\n');
+            console.log('SELECTED_GITHUB_ENVIRONMENT='+names[0]);
+          })().catch(e=>{console.error('ENVIRONMENT_DISCOVERY_STOPPED '+e.message);process.exitCode=1});
+          NODE
+
   actual-bot-configured-rpc:
+    needs: discover-rpc-environment
+    environment:
+      name: ${{ needs.discover-rpc-environment.outputs.selected_name }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
