@@ -1,0 +1,28 @@
+name: Controlled mainnet SOL custody roundtrip
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/live-custody-test.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: stance-controlled-live-custody
+  cancel-in-progress: false
+
+jobs:
+  sign-outside-actions-and-return:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout audit harness without storing credentials
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Execute one verified mainnet custody roundtrip using externally signed bytes
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node .qa/live-roundtrip.js
