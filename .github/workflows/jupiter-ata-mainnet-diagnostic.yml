@@ -1,0 +1,39 @@
+name: Stance Jupiter ATA exact-route diagnostics — read only
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/jupiter-ata-mainnet-diagnostic.yml]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      JUPITER_API_KEY: ${{ secrets.JUPITER_API_KEY }}
+      DRY_RUN: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Fetch exact unreleased trading source
+        run: |
+          git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
+          test "$(git -C target rev-parse HEAD)" = "8adab2f79f75e473562cfb01c12895fbaacd5c7c"
+      - name: Mask endpoint and install just trading dependencies
+        run: |
+          if [ -n "${RPC_URL:-}" ]; then
+            echo "::add-mask::$RPC_URL"
+          else
+            echo "RPC_URL=https://solana-rpc.publicnode.com" >> "$GITHUB_ENV"
+          fi
+          if [ -n "${JUPITER_API_KEY:-}" ]; then echo "::add-mask::$JUPITER_API_KEY"; fi
+          cd target/src && npm ci --ignore-scripts --no-audit --no-fund
+      - name: Inspect live instruction layout and independently simulate only
+        run: |
+          cp scripts/jupiter-v2-mainnet-readonly-2026-12-10.cjs target/src/jupiter-mainnet-readonly.cjs
+          cd target/src && node jupiter-mainnet-readonly.cjs
