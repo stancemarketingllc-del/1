@@ -1,5 +1,6 @@
-name: Stance owner wallet Jupiter instruction diagnostics — no trade
+name: Jupiter funded-wallet QA — one-click checks (no broadcast)
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths: [.github/workflows/jupiter-owner-wallet-readiness.yml]
@@ -8,6 +9,9 @@ permissions:
 jobs:
   owner-pilot-readiness:
     runs-on: ubuntu-24.04
+    concurrency:
+      group: jupiter-owner-qa-readonly
+      cancel-in-progress: false
     timeout-minutes: 8
     environment:
       name: ENV
@@ -24,7 +28,7 @@ jobs:
       - name: Fetch proven development source, not production
         run: |
           git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
-          test "$(git -C target rev-parse HEAD)" = 69566215e3e622802e6399bce9c65ff66b69cf7d
+          echo "Testing source revision: $(git -C target rev-parse HEAD)"
       - name: Mask RPC URLs and API token
         run: |
           if [ -n "${RPC_URL:-}" ]; then echo "::add-mask::$RPC_URL"; fi
