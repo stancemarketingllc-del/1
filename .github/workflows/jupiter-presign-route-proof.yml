@@ -1,0 +1,39 @@
+name: Stance Jupiter pre-sign safe-route regression
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/jupiter-presign-route-proof.yml]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      DRY_RUN: 'true'
+      JUPITER_SPOT_EXECUTION_ENABLED: 'false'
+      JUPITER_SPOT_LIVE_PILOT_MODE: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Fetch exact unreleased bot route-retry commit
+        run: |
+          git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
+          test "$(git -C target rev-parse HEAD)" = "996467acb63cb567ea2a1c42edbb0a95f1fbdf92"
+      - name: Install locked dependencies
+        run: |
+          cd target/src && npm ci --ignore-scripts --no-audit --no-fund
+          cd .. && npm ci --ignore-scripts --no-audit --no-fund
+      - name: Confirm the route code and tests type-check
+        run: |
+          cd target/src && ./node_modules/.bin/tsc --noEmit --pretty false --project tsconfig.json
+          cd .. && ./node_modules/.bin/tsc --noEmit --pretty false
+      - name: Run only live-route compatibility, signed flow and instruction policy suites
+        run: |
+          cd target
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --silent \
+            tests/unit/jupiter-spot-flow.test.ts \
+            tests/unit/jupiter-spot-phase-one.test.ts \
+            tests/unit/jupiter-order.test.ts
