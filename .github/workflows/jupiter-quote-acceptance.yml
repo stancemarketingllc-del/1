@@ -28,7 +28,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 9ee526cbe77f3015dc53fff02220392384c46360
+          ref: 493aaeea4ef3396646bd6bdffe3127f5949832e4
           path: bot
           persist-credentials: false
 
@@ -58,6 +58,7 @@ jobs:
           grep -q 'PASS tests/unit/spot-route-discovery.test.ts' /tmp/jupiter-quote-suite.log
           grep -q 'PASS tests/unit/jupiter-order.test.ts' /tmp/jupiter-quote-suite.log
           grep -q 'PASS tests/unit/jupiter-simulation.test.ts' /tmp/jupiter-quote-suite.log
+          grep -q 'PASS tests/unit/jupiter-receipt.test.ts' /tmp/jupiter-quote-suite.log
           grep -q 'Test Suites:.*passed' /tmp/jupiter-quote-suite.log
           grep -q 'Tests:.*passed' /tmp/jupiter-quote-suite.log
 
