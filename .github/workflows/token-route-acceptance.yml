@@ -67,7 +67,7 @@ jobs:
           const {swapConfig}=require('./swapConfig');
           const mint=process.env.TEST_TOKEN_MINT;
           const WSOL='So11111111111111111111111111111111111111112';
-          const safeError=(e)=>String(e?.message||e).replace(/https?:\\/\\/\\S+/g,'<rpc-redacted>').slice(0,260);
+          const safeError=(e)=>{const v=String(e?.message||e);const at=v.indexOf('https://');return (at<0?v:v.slice(0,at)+'<redacted-url>').slice(0,240);};
           (async()=>{
             const mintKey=new PublicKey(mint);
             if(mintKey.toBase58()!==mint)throw Error('INVALID_MINT_KEY');
