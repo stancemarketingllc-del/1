@@ -1,4 +1,4 @@
-name: Stance owner wallet pilot mainnet readiness — no trade
+name: Stance owner wallet Jupiter instruction diagnostics — no trade
 on:
   push:
     branches: [main]
