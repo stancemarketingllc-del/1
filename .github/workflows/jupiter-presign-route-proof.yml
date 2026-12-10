@@ -21,7 +21,7 @@ jobs:
       - name: Fetch exact unreleased bot route-retry commit
         run: |
           git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
-          test "$(git -C target rev-parse HEAD)" = "69566215e3e622802e6399bce9c65ff66b69cf7d"
+          test "$(git -C target rev-parse HEAD)" = "3d2077cfc52fe142148a0e51bb693ccea3c7f16b"
       - name: Install locked dependencies
         run: |
           cd target/src && npm ci --ignore-scripts --no-audit --no-fund
@@ -30,7 +30,7 @@ jobs:
         run: |
           cd target/src && ./node_modules/.bin/tsc --noEmit --pretty false --project tsconfig.json
           cd .. && ./node_modules/.bin/tsc --noEmit --pretty false
-      - name: Run only live-route compatibility, signed flow and instruction policy suites
+      - name: Check exact-wallet local-only live runner compiles and pilot signing guard is OFF in CI
         run: |
           cd target
           ./node_modules/.bin/jest --config jest.config.js --runInBand --silent \
