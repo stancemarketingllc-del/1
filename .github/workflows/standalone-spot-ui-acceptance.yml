@@ -1,0 +1,134 @@
+name: Actual standalone Solana swap UI and API acceptance
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/standalone-spot-ui-acceptance.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  spot-preview:
+    environment:
+      name: ENV
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      RPC_URL_2: ${{ secrets.RPC_URL_2 }}
+      RPC_URL_3: ${{ secrets.RPC_URL_3 }}
+      RPC_URL_FALLBACK_1: ${{ secrets.RPC_URL_FALLBACK_1 }}
+      RPC_URL_FALLBACK_2: ${{ secrets.RPC_URL_FALLBACK_2 }}
+      CI: 'true'
+      NODE_ENV: test
+      JITO_ENABLED: 'false'
+      TEST_TOKEN_MINT: J8xJDFv4WL4JaFqWqiEwmE5NY44mYcCH7ZxjxmeJJXbU
+    steps:
+      - name: Checkout current bot development branch precisely
+        uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: dfccb6701d7ff122c08c18ca1170aebbbd8542a7
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Mask configured RPC URLs and confirm environment
+        shell: bash
+        run: |
+          for k in RPC_URL RPC_URL_2 RPC_URL_3 RPC_URL_FALLBACK_1 RPC_URL_FALLBACK_2; do
+            url="${!k:-}"
+            if [ -n "$url" ]; then echo "::add-mask::$url"; fi
+          done
+          if [ -z "${RPC_URL:-}" ]; then echo 'CONFIGURED_MAINNET_RPC_MISSING'; exit 2; fi
+          echo 'STANDALONE_SPOT_CONFIGURED_MAINNET_RPC_PRESENT'
+      - name: Install bot app dependencies without lifecycle scripts
+        working-directory: bot
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install bot transaction-layer dependencies
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Type check both bot transaction modules and new Next.js UI/API
+        working-directory: bot
+        shell: bash
+        run: |
+          ./src/node_modules/.bin/tsc --noEmit --project src/tsconfig.json
+          ./node_modules/.bin/tsc --noEmit --project tsconfig.json
+          echo 'STANDALONE_SPOT_FRONTEND_API_AND_BACKEND_TYPECHECK_PASS'
+      - name: Run all actual bot regression suites including standalone buy and sell
+        working-directory: bot
+        shell: bash
+        run: |
+          set -o pipefail
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --silent 2>&1 | tee /tmp/spot-regressions.log
+          grep -q 'PASS tests/unit/standalone-spot-preview.test.ts' /tmp/spot-regressions.log
+          grep -q 'Test Suites:.*passed' /tmp/spot-regressions.log
+          grep -q 'Tests:.*passed' /tmp/spot-regressions.log
+          echo 'STANDALONE_SPOT_UNIT_REGRESSION_PASS'
+      - name: Test real Token-2022 mint and live Jupiter preview using production source
+        working-directory: bot/src
+        shell: bash
+        run: |
+          timeout 55s node -r ts-node/register/transpile-only - <<'NODE'
+          const {previewStandaloneSpotSwap}=require('./standaloneSpotPreview');
+          (async()=>{
+            const result=await previewStandaloneSpotSwap({
+              tokenMint:process.env.TEST_TOKEN_MINT,direction:'buy',amount:'0.001',
+            });
+            if(result.tokenDecimals!==6 || result.tokenProgram!=='Token-2022'
+              || result.executionEnabled!==false || !result.estimateOnly
+              || BigInt(result.estimatedOutputAmountBaseUnits)<=0n){
+              throw Error('SPOT_PREVIEW_LIVE_RESPONSE_FAILED_VALIDATION');
+            }
+            console.log('STANDALONE_SPOT_LIVE_PREVIEW_PASS='+JSON.stringify({
+              decimals:result.tokenDecimals,tokenProgram:result.tokenProgram,
+              direction:result.direction,router:result.route.engine,
+              venues:result.route.venues,expectedTokens:result.estimatedOutput,
+              expiresAt:result.expiresAt,readOnly:true,broadcast:false,
+            }));
+          })().catch(e=>{
+            // Provider errors can contain API-key-bearing RPC URLs; do not echo.
+            console.error('STANDALONE_SPOT_PREVIEW_LIVE_FAILURE');
+            process.exitCode=1;
+          });
+          NODE
+      - name: Run actual Next.js dashboard and user-facing API smoke check
+        working-directory: bot
+        shell: bash
+        run: |
+          export NODE_ENV=development
+          ./node_modules/.bin/next dev --hostname 127.0.0.1 --port 3130 > /tmp/spot-next-dev.log 2>&1 &
+          server_pid=$!
+          trap 'kill $server_pid 2>/dev/null || true' EXIT
+          available=0
+          for i in $(seq 1 70); do
+            if curl --max-time 4 -fsS -c /tmp/spot-cookie -o /tmp/spot-page.html 'http://127.0.0.1:3130/dashboard/spot'; then
+              available=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$available" -ne 1 ]; then
+            echo 'STANDALONE_SPOT_DASHBOARD_NOT_READY'
+            exit 1
+          fi
+          grep -q 'Swap with automatic routing' /tmp/spot-page.html
+          curl --max-time 30 -sS -b /tmp/spot-cookie -o /tmp/spot-quote.json             -w '%{http_code}' 'http://127.0.0.1:3130/api/spot/quote?tokenMint=J8xJDFv4WL4JaFqWqiEwmE5NY44mYcCH7ZxjxmeJJXbU&direction=buy&amount=0.001' > /tmp/spot-status
+          node - <<'NODE'
+          const fs=require('fs');
+          const status=fs.readFileSync('/tmp/spot-status','utf8').trim();
+          const res=JSON.parse(fs.readFileSync('/tmp/spot-quote.json','utf8'));
+          if(status!=='200'||res.ok!==true||res.data?.tokenDecimals!==6||
+            res.data?.route?.label!=='Automatic'||
+            res.data?.executionEnabled!==false||res.data?.estimateOnly!==true){
+            throw Error('STANDALONE_SPOT_LIVE_HTTP_API_INTEGRATION_FAILED_'+status+
+              '_'+String(res.error||'response-shape').slice(0,70));
+          }
+          console.log('STANDALONE_SPOT_USER_UI_AND_HTTP_API_PASS='+JSON.stringify({
+            httpStatus:status,route:res.data.route.engine,
+            tokenProgram:res.data.tokenProgram,
+            quotesOnly:true,transactionsSent:0,
+          }));
+          NODE
