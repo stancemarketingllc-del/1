@@ -42,7 +42,9 @@ jobs:
           persist-credentials: false
 
       - name: Install integrated offline custody acceptance alongside bot unit tests
-        run: cp qa/tests/custody-lifecycle-acceptance.test.ts bot/tests/unit/custody-lifecycle-acceptance.test.ts
+        run: |
+          cp qa/tests/custody-lifecycle-acceptance.test.ts bot/tests/unit/custody-lifecycle-acceptance.test.ts
+          cp qa/tests/real-svm-custody.test.ts bot/tests/unit/real-svm-custody.test.ts
 
       - name: Install bot dependencies without executing lifecycle scripts
         working-directory: bot/src
@@ -51,6 +53,10 @@ jobs:
       - name: Install offline Jest dependencies without lifecycle scripts
         working-directory: bot
         run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Install local Solana bank execution test runtime (not used by production bot)
+        working-directory: bot
+        run: npm install --no-save --no-package-lock --ignore-scripts --no-audit --no-fund solana-bankrun@0.4.0
 
       - name: TypeScript compile check
         id: typecheck
