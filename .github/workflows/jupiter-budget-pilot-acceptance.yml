@@ -1,0 +1,69 @@
+name: Stance Marketing Jupiter pilot comprehensive nonbroadcast proof
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/jupiter-budget-pilot-acceptance.yml]
+permissions:
+  contents: read
+env:
+  NEXT_TELEMETRY_DISABLED: '1'
+  DRY_RUN: 'true'
+  JUPITER_SPOT_EXECUTION_ENABLED: 'false'
+  JUPITER_SPOT_LIVE_PILOT_MODE: 'true'
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      RPC_URL_2: ${{ secrets.RPC_URL_2 }}
+      RPC_URL_3: ${{ secrets.RPC_URL_3 }}
+      RPC_URL_FALLBACK_1: ${{ secrets.RPC_URL_FALLBACK_1 }}
+      RPC_URL_FALLBACK_2: ${{ secrets.RPC_URL_FALLBACK_2 }}
+      JUPITER_API_KEY: ${{ secrets.JUPITER_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Clone exact trading bot development commit
+        run: |
+          git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
+          sha="$(git -C target rev-parse HEAD)"
+          echo "JUPITER_STANCE_SOURCE_SHA=$sha"
+          test "$sha" = "8adab2f79f75e473562cfb01c12895fbaacd5c7c"
+      - name: Mask user RPC endpoints without displaying secrets
+        shell: bash
+        run: |
+          for k in RPC_URL RPC_URL_2 RPC_URL_3 RPC_URL_FALLBACK_1 RPC_URL_FALLBACK_2 JUPITER_API_KEY; do
+            value="${!k:-}"
+            if [ -n "$value" ]; then echo "::add-mask::$value"; fi
+          done
+          if [ -z "${RPC_URL:-}" ]; then
+            echo "Stance RPC_URL secret absent; use the public mainnet endpoint for nonbroadcast simulations"
+            echo "RPC_URL=https://solana-rpc.publicnode.com" >> "$GITHUB_ENV"
+          fi
+      - name: Install locked dependencies once
+        run: |
+          cd target/src && npm ci --ignore-scripts --no-audit --no-fund
+          cd .. && npm ci --ignore-scripts --no-audit --no-fund
+      - name: Typecheck root dashboard and Solana backend
+        run: |
+          cd target/src && ./node_modules/.bin/tsc --noEmit --pretty false --project tsconfig.json
+          cd .. && ./node_modules/.bin/tsc --noEmit --pretty false
+      - name: Run all unit and pilot-specific tests
+        run: cd target && ./node_modules/.bin/jest --config jest.config.js --runInBand --silent
+      - name: Compile complete Next production application without deployment
+        run: cd target && ./node_modules/.bin/next build
+      - name: Install Chromium for browser acceptance
+        run: cd target && ./node_modules/.bin/playwright install --with-deps chromium
+      - name: Prove wallet UI quote binding and no duplicate trades in mocked browser
+        run: |
+          cd target
+          ./node_modules/.bin/playwright test tests/e2e/standalone-jupiter-phase-one.spec.ts --project=chromium --retries=0 --workers=1 --reporter=line
+      - name: Read-only real Jupiter order + Solana mainnet buy/sell simulations
+        run: |
+          cp scripts/jupiter-v2-mainnet-readonly-2026-12-10.cjs target/src/jupiter-mainnet-readonly.cjs
+          cd target/src && node jupiter-mainnet-readonly.cjs
