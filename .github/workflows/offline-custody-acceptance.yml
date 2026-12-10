@@ -54,9 +54,12 @@ jobs:
         working-directory: bot
         run: npm ci --ignore-scripts --no-audit --no-fund
 
-      - name: Install local Solana bank execution test runtime (not used by production bot)
-        working-directory: bot
-        run: npm install --no-save --no-package-lock --ignore-scripts --no-audit --no-fund solana-bankrun@0.4.0
+      - name: Install isolated local Solana bank runtime (never change bot dependencies)
+        working-directory: qa
+        run: |
+          mkdir -p runtime
+          cd runtime
+          npm install --no-save --no-package-lock --ignore-scripts --no-audit --no-fund solana-bankrun@0.4.0
 
       - name: TypeScript compile check
         id: typecheck
