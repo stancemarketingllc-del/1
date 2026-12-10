@@ -152,6 +152,7 @@ async function stage(number,payer,recipient,lamports,before){
 }
 async function run(){
  if(!repo||!token||!runId)throw Error('GITHUB_ACTIONS_CONTEXT_REQUIRED');
+ if(await githubApi(prefix+'/stage-1-request.json'))throw Error('QA_RUN_ALREADY_STARTED_REFUSE_DUPLICATE');
  const initialSource=await balance(feeWallet);
  const initialRecipient=await balance(recoveryWallet);
  if(initialSource<20_000_000)throw Error('SOURCE_BALANCE_TOO_LOW_FOR_APPROVED_TEST');
