@@ -121,6 +121,58 @@ jobs:
           grep -q "0 failed" /tmp/configured-bot-preflight.log
           echo ACTUAL_BOT_CONFIGURED_RPC_PREFLIGHT_PASSED
 
+      - name: Verify primary and configured fallback RPC health separately (read-only)
+        working-directory: bot/src
+        shell: bash
+        run: |
+          timeout 80s node - <<'NODE'
+          const {Connection}=require('@solana/web3.js');
+          const candidates=[
+            ['RPC_URL',process.env.RPC_URL],
+            ['RPC_URL_2',process.env.RPC_URL_2],
+            ['RPC_URL_3',process.env.RPC_URL_3],
+            ['RPC_URL_FALLBACK_1',process.env.RPC_URL_FALLBACK_1],
+            ['RPC_URL_FALLBACK_2',process.env.RPC_URL_FALLBACK_2],
+          ].filter(x=>x[1]);
+          const unique=[...new Map(candidates.map(([name,url])=>[url,name])).entries()];
+          (async()=>{
+            const checks=[];
+            for(const [url,name] of unique){
+              try{
+                const connection=new Connection(url,{commitment:'confirmed',disableRetryOnRateLimit:true});
+                const {blockhash,lastValidBlockHeight}=await connection.getLatestBlockhash('confirmed');
+                const current=await connection.getBlockHeight('confirmed');
+                const isValid=(await connection.isBlockhashValid(blockhash,'confirmed')).value;
+                const ok=isValid && (lastValidBlockHeight-current)>20;
+                checks.push({name,ok,remainingBlocks:lastValidBlockHeight-current});
+                console.log('BOT_RPC_HEALTH='+JSON.stringify({secretName:name,ok,remainingBlocks:lastValidBlockHeight-current}));
+              }catch(e){
+                checks.push({name,ok:false,errorCode:String(e?.message||e).match(/(?:HTTP_)?\\b(429|403|401|503)\\b/)?.[1]||'RPC_ERROR'});
+                console.log('BOT_RPC_HEALTH='+JSON.stringify(checks.at(-1)));
+              }
+            }
+            console.log('BOT_RPC_HEALTH_SUMMARY='+JSON.stringify({configured:checks.length,healthy:checks.filter(x=>x.ok).length}));
+            if(checks.length<1||!checks.some(x=>x.ok))throw Error('NO_USABLE_CONFIGURED_RPC');
+          })().catch(e=>{console.error(e.message);process.exitCode=1});
+          NODE
+
+      - name: Exercise production RPC failover factory with unreachable primary (no transaction)
+        working-directory: bot/src
+        shell: bash
+        env:
+          RPC_URL: http://127.0.0.1:1
+        run: |
+          timeout 60s node -r ts-node/register/transpile-only - <<'NODE'
+          const {createConnection}=require('./RaydiumSwap');
+          (async()=>{
+            const fallback=process.env.RPC_URL_FALLBACK_1||process.env.RPC_URL_2;
+            if(!fallback)throw Error('NO_CONFIGURED_FALLBACK');
+            const conn=await createConnection();
+            if(conn.rpcEndpoint!==fallback)throw Error('BOT_DID_NOT_SELECT_CONFIGURED_FALLBACK');
+            console.log('ACTUAL_BOT_FAILOVER_PASS: unreachable local primary selected configured backup by live Solana blockhash');
+          })().catch(e=>{console.error('ACTUAL_BOT_FAILOVER_FAIL '+String(e.message).slice(0,140));process.exitCode=1});
+          NODE
+
       - name: Call real bot Raydium SDK transaction builder over configured RPC, without broadcast
         working-directory: bot/src
         shell: bash
@@ -140,6 +192,14 @@ jobs:
             if(!(tx instanceof VersionedTransaction))throw Error('REAL_BOT_BUILDER_BAD_RETURN');
             if(tx.signatures.length<1||!tx.message.staticAccountKeys[0]?.equals(key.publicKey))
               throw Error('REAL_BOT_BUILDER_WRONG_SIGNER');
+            const crypto=require('crypto');
+            const ed25519Spki=Buffer.concat([
+              Buffer.from('302a300506032b6570032100','hex'),
+              key.publicKey.toBuffer()
+            ]);
+            const signerKey=crypto.createPublicKey({key:ed25519Spki,format:'der',type:'spki'});
+            if(!crypto.verify(null,Buffer.from(tx.message.serialize()),signerKey,
+              Buffer.from(tx.signatures[0])))throw Error('REAL_BOT_BUILDER_SIGNATURE_INVALID');
             console.log('ACTUAL_BOT_BUILDTX_CONFIGURED_RPC_PASS='+JSON.stringify({
               poolId:pool.poolId,kind:pool.poolType,
               txBytes:tx.serialize().length,instructions:tx.message.compiledInstructions.length,
@@ -147,3 +207,34 @@ jobs:
             }));
           })().catch(error=>{console.error('ACTUAL_BOT_BUILDTX_CONFIGURED_RPC_FAIL '+error.message);process.exitCode=1});
           NODE
+
+      - name: Check out existing custody and recovery acceptance suite
+        uses: actions/checkout@v4
+        with:
+          path: qa
+          persist-credentials: false
+
+      - name: Inject acceptance tests that import actual bot production functions
+        shell: bash
+        run: |
+          cp qa/tests/custody-lifecycle-acceptance.test.ts bot/tests/unit/custody-lifecycle-acceptance.test.ts
+          cp qa/tests/real-svm-custody.test.ts bot/tests/unit/real-svm-custody.test.ts
+          cp qa/tests/transaction-freshness-incident.test.ts bot/tests/unit/transaction-freshness-incident.test.ts
+
+      - name: Install existing bot Jest test dependencies
+        working-directory: bot
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Install local Solana runtime for real SVM execution, no network broadcasting
+        working-directory: qa/runtime
+        run: npm install --no-package-lock --ignore-scripts --no-audit --no-fund
+
+      - name: Execute all bot unit and real SVM production-custody tests
+        working-directory: bot
+        shell: bash
+        run: |
+          set -o pipefail
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --silent 2>&1 | tee /tmp/actual-bot-acceptance.log
+          grep -E 'Test Suites:.*passed' /tmp/actual-bot-acceptance.log
+          grep -E 'Tests:.*passed' /tmp/actual-bot-acceptance.log
+          echo 'BOT_CURRENT_BRANCH_BANK_EXECUTION_AND_REGRESSION_PASSED'
