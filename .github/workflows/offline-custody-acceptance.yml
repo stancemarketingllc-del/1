@@ -45,6 +45,7 @@ jobs:
         run: |
           cp qa/tests/custody-lifecycle-acceptance.test.ts bot/tests/unit/custody-lifecycle-acceptance.test.ts
           cp qa/tests/real-svm-custody.test.ts bot/tests/unit/real-svm-custody.test.ts
+          cp qa/tests/transaction-freshness-incident.test.ts bot/tests/unit/transaction-freshness-incident.test.ts
 
       - name: Install bot dependencies without executing lifecycle scripts
         working-directory: bot/src
