@@ -21,7 +21,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 5202529743b383fb87b169abd1806eb90e62bc4e
+          ref: 6890953034603d1154921366a7fd7ce3ca0fc26f
           path: bot
           persist-credentials: false
 
@@ -79,7 +79,7 @@ jobs:
           })().catch(e=>{console.error('ACTUAL_BOT_JUPITER_QUOTE_FAIL='+e.message);process.exitCode=1});
           NODE
 
-      - name: Attempt prepared Jupiter V2 order with disposable public wallet, without signing or sending
+      - name: Request prepared Jupiter V2 order for funded QA public address without signing or sending
         working-directory: bot/src
         env:
           TEST_TOKEN_MINT: J8xJDFv4WL4JaFqWqiEwmE5NY44mYcCH7ZxjxmeJJXbU
@@ -89,8 +89,10 @@ jobs:
           const {prepareStandaloneJupiterOrder}=require('./jupiterOrder');
           const {JUPITER_SOL_MINT}=require('./jupiterQuote');
           (async()=>{
-            // This ephemeral public key is never funded or used for signing.
-            const pubkey=Keypair.generate().publicKey.toBase58();
+            // Public address of the owner's existing funded QA wallet.
+            // Only sent as a Jupiter 'taker' parameter. Key is never loaded,
+            // and this workflow has no signing or submission capability.
+            const pubkey='J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb';
             const order=await prepareStandaloneJupiterOrder({
               inputMint:JUPITER_SOL_MINT,
               outputMint:process.env.TEST_TOKEN_MINT,
