@@ -21,7 +21,7 @@ jobs:
       - name: Fetch exact unreleased bot route-retry commit
         run: |
           git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
-          test "$(git -C target rev-parse HEAD)" = "996467acb63cb567ea2a1c42edbb0a95f1fbdf92"
+          test "$(git -C target rev-parse HEAD)" = "69566215e3e622802e6399bce9c65ff66b69cf7d"
       - name: Install locked dependencies
         run: |
           cd target/src && npm ci --ignore-scripts --no-audit --no-fund
@@ -36,4 +36,6 @@ jobs:
           ./node_modules/.bin/jest --config jest.config.js --runInBand --silent \
             tests/unit/jupiter-spot-flow.test.ts \
             tests/unit/jupiter-spot-phase-one.test.ts \
-            tests/unit/jupiter-order.test.ts
+            tests/unit/jupiter-order.test.ts \
+            tests/unit/jupiter-quote.test.ts \
+            tests/unit/jupiter-general-api-rate.test.ts
