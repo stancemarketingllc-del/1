@@ -46,3 +46,13 @@ Updated GitHub Actions: https://github.com/stancemarketingllc-del/1/actions/runs
 - The new audit writer's transient-error handling passed mock regression tests; GitHub's transient 500 itself is an external service response and cannot be guaranteed never to recur.
 
 **Safety**: Do not fund additional wallets or reuse the expired signed transaction. Do not perform automated volume-generating trading or claim production readiness based on offline tests.
+
+## Follow-up read-only mainnet verification (2026-12-10 17:22:37 UTC)
+
+GitHub Actions: https://github.com/stancemarketingllc-del/1/actions/runs/48603233699
+
+- Primary Solana RPC returned a **valid fresh blockhash** confirmed by `isBlockhashValid=true`.
+- At the time of the check, `lastValidBlockHeight=457889971`, `getBlockHeight=457889821`: **150 blocks remaining**. Read-only probe completed in **1,112 ms**.
+- Funding wallet remained at **60,000,000 lamports**; receiver remained at **0 lamports**.
+- The prior failed signature was still absent from the queried status history.
+- This establishes normal fresh-blockhash recognition on the tested endpoint, supporting the stale-signing-handoff diagnosis. The failed-run submission-time height was not recorded, so the exact expiry height of the earlier transaction cannot be independently reconstructed from the workflow logs alone.
