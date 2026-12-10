@@ -1,0 +1,5 @@
+{
+  "error": "RECEIPT_UNRESOLVED_NO_AUTOMATIC_RETRY 48hXmMhKhnxsecxzFREwYG1M5XEEGsPXvkPqwNMuS9BL3Mim55AfespBsrRqJERJvUoHeF68G4jHwTmR8LvDnZ73",
+  "at": "2026-12-10T17:11:55.090Z",
+  "note": "Do not blindly retry: inspect on-chain signatures and saved wallet backups first."
+}
