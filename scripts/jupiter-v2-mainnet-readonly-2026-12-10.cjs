@@ -14,7 +14,7 @@ require.extensions['.ts'] = (mod, filename) => {
   }}).outputText;
   mod._compile(output,filename);
 };
-const {Connection,PublicKey,SystemProgram}=require('@solana/web3.js');
+const {Connection,PublicKey,SystemProgram,VersionedTransaction}=require('@solana/web3.js');
 const {getAssociatedTokenAddressSync,TOKEN_PROGRAM_ID,TOKEN_2022_PROGRAM_ID}=require('@solana/spl-token');
 const {prepareStandaloneJupiterOrder}=require('./jupiterOrder.ts');
 const {reviewStandaloneJupiterInstructions}=require('./jupiterInstructionPolicy.ts');
@@ -90,6 +90,24 @@ async function probe(mint){
     result.requiredSigners=order.requiredSigners.length;
     result.blockHeightPresent=order.lastValidBlockHeight!==null;
     result.stage='instruction-review';
+    try {
+      const tx=VersionedTransaction.deserialize(Buffer.from(order.transactionBase64,'base64'));
+      const lookupAccounts=[];
+      for(const lookup of tx.message.addressTableLookups){
+        const table=await conn.getAddressLookupTable(lookup.accountKey);
+        if(table.value)lookupAccounts.push(table.value);
+      }
+      const segments=tx.message.getAccountKeys({addressLookupTableAccounts:lookupAccounts})
+        .keySegments().flat().map(x=>x.toBase58());
+      const ataProgram='ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL';
+      result.ataInspection=tx.message.compiledInstructions
+        .filter(ix=>segments[ix.programIdIndex]===ataProgram)
+        .map(ix=>({
+          data:Array.from(ix.data),
+          accounts:Array.from(ix.accountKeyIndexes).map(i=>segments[i]),
+          sourceIsPayer:Array.from(ix.accountKeyIndexes)[0]===0,
+        }));
+    }catch(e){result.ataInspectionError=safe('',e);}
     const audit=await reviewStandaloneJupiterInstructions(order,conn);
     result.auditPassed=audit.passed;
     result.instructionCount=audit.instructionCount;
