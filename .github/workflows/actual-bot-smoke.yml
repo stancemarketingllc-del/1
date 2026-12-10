@@ -78,7 +78,11 @@ jobs:
           grep -q 'ROTATION_INCOMPLETE' /tmp/bot-incomplete-session.log
 
       - name: Run actual bot Raydium CLMM SDK builder, ephemeral wallet, no broadcast
+        id: sdk-builder
+        continue-on-error: true
         working-directory: bot/src
+        env:
+          RPC_URL: https://solana-rpc.publicnode.com
         run: |
           timeout 95s node -r ts-node/register/transpile-only - <<'NODE'
           const { Keypair,VersionedTransaction } = require('@solana/web3.js');
@@ -143,5 +147,10 @@ jobs:
               os.close(master)
           PY
 
-      - name: Production bot read-only executable acceptance
-        run: echo ACTUAL_BOT_PRODUCTION_ENTRYPOINTS_VERIFIED
+      - name: Enforce actual executable status, including SDK transaction construction
+        env:
+          SDK_OUTCOME: ${{ steps.sdk-builder.outcome }}
+        run: |
+          echo "ACTUAL_BOT_SDK_BUILD_OUTCOME=$SDK_OUTCOME"
+          test "$SDK_OUTCOME" = success
+          echo ACTUAL_BOT_PRODUCTION_ENTRYPOINTS_VERIFIED
