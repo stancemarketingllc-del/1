@@ -1,0 +1,14 @@
+{
+  "name": "stance-qa-local-svm-runtime",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Isolated synthetic Solana bank runtime for custody acceptance",
+  "dependencies": {
+    "solana-bankrun": "0.4.0"
+  },
+  "overrides": {
+    "rpc-websockets": {
+      "uuid": "9.0.1"
+    }
+  }
+}
