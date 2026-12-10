@@ -19,7 +19,7 @@ jobs:
           git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git bot
           sha="$(git -C bot rev-parse HEAD)"
           echo "STANCE_FOCUSED_BOT_SHA=$sha"
-          test "$sha" = "cfae26adb63f230ef70db25be2ee131408a2b990"
+          test "$sha" = "6a21b69ba25daebbefe54b1f732fb12b47966cc8"
       - name: Install locked dependencies once without scripts
         run: |
           cd bot/src && npm ci --ignore-scripts --no-audit --no-fund
