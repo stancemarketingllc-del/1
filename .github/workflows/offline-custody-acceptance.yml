@@ -59,7 +59,7 @@ jobs:
         run: |
           mkdir -p runtime
           cd runtime
-          npm install --no-save --no-package-lock --ignore-scripts --no-audit --no-fund solana-bankrun@0.4.0
+          npm install --no-package-lock --ignore-scripts --no-audit --no-fund
 
       - name: TypeScript compile check
         id: typecheck
