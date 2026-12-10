@@ -31,6 +31,10 @@ jobs:
           ref: 00cf1fe49b373d2620e163fe38f5e5a7fb302a22
           path: bot
           persist-credentials: false
+      - name: Set up actual bot Node 20 runtime
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
       - name: Verify exact source revision
         run: test "$(git -C bot rev-parse HEAD)" = 00cf1fe49b373d2620e163fe38f5e5a7fb302a22
       - name: Install production bot dependencies
