@@ -1,79 +1,121 @@
-name: Actual bot executable smoke and preflight (read-only)
+name: Actual trading bot execution preflight and startup
 
 on:
   push:
     branches: [main]
     paths:
       - .github/workflows/actual-bot-smoke.yml
-  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  actual-bot-readonly:
+  execute-real-source:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
       RPC_URL: https://api.mainnet-beta.solana.com
       DRY_RUN: 'true'
-      NODE_ENV: test
       CI: 'true'
+      NODE_ENV: test
       JITO_ENABLED: 'false'
-      SESSION_DIR: /tmp/stance-bot-smoke-sessions
-      CUSTODY_JOURNAL_DIR: /tmp/stance-bot-smoke-journal
-      TRADE_JOURNAL_DIR: /tmp/stance-bot-smoke-trades
+      SESSION_DIR: /tmp/stance-real-bot-sessions
+      CUSTODY_JOURNAL_DIR: /tmp/stance-real-bot-journal
+      TRADE_JOURNAL_DIR: /tmp/stance-real-bot-trades
     steps:
-      - name: Checkout actual bot source
+      - name: Checkout actual development branch, not QA harness
         uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 00cf1fe49b373d2620e163fe38f5e5a7fb302a22
+          ref: 312da6e2d7c0007b274fc98977b2702a447cac73
           path: bot
           persist-credentials: false
-      - name: Set up actual bot Node 20 runtime
+
+      - name: Verify bot source commit
+        run: test "$(git -C bot rev-parse HEAD)" = 312da6e2d7c0007b274fc98977b2702a447cac73
+
+      - name: Node 20 for actual bot package lock
         uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - name: Verify exact source revision
-        run: test "$(git -C bot rev-parse HEAD)" = 00cf1fe49b373d2620e163fe38f5e5a7fb302a22
-      - name: Install production bot dependencies
+
+      - name: Install production dependencies from actual bot lockfile
         working-directory: bot/src
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Execute ACTUAL production preflight against Solana RPC (no keys, read-only)
+
+      - name: Run actual bot preflight with real mainnet token discovery
+        working-directory: bot/src
+        env:
+          TOKEN_ADDRESS: DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263
+        run: |
+          timeout 75s node -r ts-node/register/transpile-only preflight.ts 2>&1 | tee /tmp/bot-preflight.log
+          grep -q 'RPC connectivity - connected' /tmp/bot-preflight.log
+          grep -q 'Recent blockhash - slot-valid blockhash' /tmp/bot-preflight.log
+          grep -q 'Token mint account - mint exists on chain' /tmp/bot-preflight.log
+          grep -q 'Raydium pool discovery - pass' /tmp/bot-preflight.log || grep -q 'PASS Raydium pool discovery' /tmp/bot-preflight.log
+          grep -q '0 failed' /tmp/bot-preflight.log
+
+      - name: Run actual headless session runner - missing and incomplete session must stop before any trading
         working-directory: bot/src
         run: |
-          timeout 90s node -r ts-node/register/transpile-only preflight.ts > /tmp/actual-bot-preflight.log 2>&1
-          cat /tmp/actual-bot-preflight.log
-          grep -q 'RPC connectivity - connected' /tmp/actual-bot-preflight.log
-          grep -q 'Recent blockhash - slot-valid blockhash' /tmp/actual-bot-preflight.log
-          grep -q '0 failed' /tmp/actual-bot-preflight.log
-      - name: Execute ACTUAL sessionRunner with missing session file (must fail before any trading)
-        working-directory: bot/src
-        run: |
+          mkdir -p "$SESSION_DIR"
           set +e
-          timeout 35s node -r ts-node/register/transpile-only sessionRunner.ts --session-file missing_test_session.json > /tmp/actual-bot-runner.log 2>&1
+          timeout 20s node -r ts-node/register/transpile-only sessionRunner.ts --session-file missing_session.json > /tmp/bot-missing-session.log 2>&1
           rc=$?
           set -e
-          cat /tmp/actual-bot-runner.log
-          echo "SESSION_RUNNER_EXIT_STATUS=$rc"
+          cat /tmp/bot-missing-session.log
           test "$rc" -ne 0
-          grep -q 'session file not found' /tmp/actual-bot-runner.log
-      - name: Exercise ACTUAL CLI entrypoint startup with invalid menu selection (no trading)
-        working-directory: bot/src
-        run: |
+          grep -q 'session file not found' /tmp/bot-missing-session.log
+          cat > "$SESSION_DIR/incomplete_session.json" <<'JSON'
+          {"admin":{"privateKey":"TEST_ONLY_INVALID_KEY"},"wallets":[],"rotation":{"stage":"prepared"},"tokenAddress":"DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"}
+          JSON
           set +e
-          printf '0\n' | script -q -e -c 'timeout 70s node -r ts-node/register/transpile-only index.ts' /dev/null > /tmp/actual-bot-cli.log 2>&1
+          timeout 20s node -r ts-node/register/transpile-only sessionRunner.ts --session-file incomplete_session.json > /tmp/bot-incomplete-session.log 2>&1
           rc=$?
           set -e
-          tail -75 /tmp/actual-bot-cli.log
-          echo "CLI_EXIT_STATUS=$rc"
-          test "$rc" -eq 0
-          grep -q 'Provider initialized.' /tmp/actual-bot-cli.log
-          grep -q 'Invalid option. Exiting...' /tmp/actual-bot-cli.log
-      - name: Verify production entrypoint checks were actually executed
+          cat /tmp/bot-incomplete-session.log
+          test "$rc" -ne 0
+          grep -q 'ROTATION_INCOMPLETE' /tmp/bot-incomplete-session.log
+
+      - name: Run actual bot interactive entrypoint in real pseudo-terminal, choose invalid option
+        working-directory: bot/src
         run: |
-          test -s /tmp/actual-bot-preflight.log
-          test -s /tmp/actual-bot-cli.log
-          test -s /tmp/actual-bot-runner.log
-          echo 'ACTUAL_BOT_ENTRYPOINTS_SMOKE_COMPLETED'
+          python3 - <<'PY'
+          import os,pty,subprocess,select,time,sys
+          master,slave=pty.openpty()
+          cmd=["node","-r","ts-node/register/transpile-only","index.ts"]
+          child=subprocess.Popen(cmd,stdin=slave,stdout=slave,stderr=slave,start_new_session=True)
+          os.close(slave)
+          end=time.monotonic()+26
+          transcript=bytearray()
+          sent=False
+          try:
+              while time.monotonic()<end and child.poll() is None:
+                  ready,_,_=select.select([master],[],[],0.3)
+                  if ready:
+                      try:
+                          data=os.read(master,4096)
+                      except OSError:
+                          break
+                      if not data:
+                          break
+                      transcript.extend(data)
+                      if b"Choose Number:" in transcript and not sent:
+                          os.write(master,b"0\r")
+                          sent=True
+              if child.poll() is None:
+                  child.terminate()
+                  try: child.wait(timeout=2)
+                  except subprocess.TimeoutExpired: child.kill(); child.wait()
+              output=transcript.decode('utf-8','replace')
+              print(output[-5000:])
+              print('BOT_CLI_EXIT_CODE',child.returncode)
+              print('BOT_CLI_MENU_RECEIVED',sent)
+              if not sent or "Invalid option. Exiting" not in output or child.returncode!=0:
+                  raise SystemExit('Actual bot CLI interactive startup did not complete cleanly')
+          finally:
+              os.close(master)
+          PY
+
+      - name: Production bot read-only executable acceptance
+        run: echo ACTUAL_BOT_PRODUCTION_ENTRYPOINTS_VERIFIED
