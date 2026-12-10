@@ -1,0 +1,65 @@
+name: Read-only Solana blockhash freshness diagnostic
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/mainnet-blockhash-readiness.yml
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Fresh blockhash validation, final balances, and previous transaction lookup (no signing)
+        run: |
+          node <<'JS'
+          const source='J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb';
+          const receiver='5p5xq2ziGg5LvXowe22WMSL8FC5LsB24xhexGdFqtR7t';
+          const failedSignature='48hXmMhKhnxsecxzFREwYG1M5XEEGsPXvkPqwNMuS9BL3Mim55AfespBsrRqJERJvUoHeF68G4jHwTmR8LvDnZ73';
+          const endpoints=['https://api.mainnet-beta.solana.com','https://solana-rpc.publicnode.com'];
+          async function rpc(url,method,params){
+           const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),8000);
+           try{
+            const res=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},
+              body:JSON.stringify({jsonrpc:'2.0',id:1,method,params}),signal:controller.signal});
+            if(!res.ok)throw Error('HTTP_'+res.status);
+            const json=await res.json();
+            if(json.error)throw Error(JSON.stringify(json.error).slice(0,220));
+            if(json.result===undefined)throw Error('MISSING_RPC_RESULT');
+            return json.result;
+           }finally{clearTimeout(timeout);}
+          }
+          async function attempt(url) {
+            const start=Date.now();
+            const lease=await rpc(url,'getLatestBlockhash',[{commitment:'confirmed'}]);
+            const height=await rpc(url,'getBlockHeight',[{commitment:'confirmed'}]);
+            const validity=await rpc(url,'isBlockhashValid',[lease.value.blockhash,{commitment:'confirmed'}]);
+            const sourceBalance=await rpc(url,'getBalance',[source,{commitment:'finalized'}]);
+            const receiverBalance=await rpc(url,'getBalance',[receiver,{commitment:'finalized'}]);
+            const prior=(await rpc(url,'getSignatureStatuses',[[failedSignature],{searchTransactionHistory:true}]))?.value?.[0]??null;
+            const data={
+              at:new Date().toISOString(),endpoint:url,
+              measuredRequestDurationMs:Date.now()-start,
+              capturedSlot:lease.context.slot,lastValidBlockHeight:lease.value.lastValidBlockHeight,
+              currentBlockHeight:height,blocksRemaining:lease.value.lastValidBlockHeight-height,
+              freshlyReturnedBlockhashValid:validity.value===true,
+              source,sourceLamports:sourceBalance.value,
+              receiver,receiverLamports:receiverBalance.value,
+              previousFailedSignatureStatus:prior
+            };
+            console.log('FRESH_BLOCKHASH_READONLY_DIAG='+JSON.stringify(data));
+            if(!data.freshlyReturnedBlockhashValid || data.blocksRemaining<35)
+              throw Error('FRESH_BLOCKHASH_RPC_NOT_SAFE_FOR_SIGNING');
+            if(!Number.isSafeInteger(data.sourceLamports)||
+               !Number.isSafeInteger(data.receiverLamports))throw Error('BAD_BALANCE_RESPONSE');
+            return data;
+          }
+          (async()=>{
+            for(const endpoint of endpoints){
+              try{await attempt(endpoint);return}
+              catch(e){console.log('RPC_DIAG_FAILED '+endpoint+' '+e.message);}
+            }
+            throw Error('NO_RPC_PASSED_READ_ONLY_DIAGNOSTIC');
+          })().catch(e=>{console.error(e.message);process.exitCode=1});
+          JS
