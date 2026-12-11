@@ -47,7 +47,7 @@ jobs:
               rpc('getBalance',[child,{commitment:'finalized'}]),
               rpc('getSignaturesForAddress',[child,{limit:15,commitment:'finalized'}]),
               rpc('getTokenAccountsByOwner',[child,{programId:'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'},{encoding:'jsonParsed',commitment:'finalized'}]),
-              rpc('getTokenAccountsByOwner',[child,{programId:'TokenzQdBNbLqP5VEhdkAS6EPF1J6aQDLhrB9S6NA'},{encoding:'jsonParsed',commitment:'finalized'}]),
+              rpc('getTokenAccountsByOwner',[child,{programId:'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'},{encoding:'jsonParsed',commitment:'finalized'}]),
               rpc('getBlockHeight',[{commitment:'finalized'}])
             ]);
             const txInfo=x=>x?{slot:x.slot,err:x.meta?.err,feeLamports:x.meta?.fee,
