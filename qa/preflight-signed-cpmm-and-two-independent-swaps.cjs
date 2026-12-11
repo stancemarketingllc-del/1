@@ -38,11 +38,14 @@ async function getPool(mint){
     [PROGRAM,AMM_PROGRAM].includes(p.programId) &&
     [p.mintA?.address,p.mintB?.address].includes(mint)&&
     [p.mintA?.address,p.mintB?.address].includes(WSOL));
-  return hits[0]?{
-    id:hits[0].id,programId:hits[0].programId,
-    poolType:hits[0].programId===PROGRAM?'CPMM':'AMM',
-    mintA:hits[0].mintA?.address,mintB:hits[0].mintB?.address,
-    liquidity:hits[0].tvl||null,
+  // Use a real CPMM for RAY and an unrelated AMM v4 for USDC.
+  // AMM builder requires the FULL Raydium pool record, not just its id.
+  const selected=hits.find(p=>p.programId===(mint===RAY?PROGRAM:AMM_PROGRAM))||hits[0];
+  return selected?{
+    id:selected.id,programId:selected.programId,
+    poolType:selected.programId===PROGRAM?'CPMM':'AMM',
+    mintA:selected.mintA?.address,mintB:selected.mintB?.address,
+    liquidity:selected.tvl||null,sdkPoolInfo:selected
   }:null;
 }
 async function main(){
@@ -73,7 +76,11 @@ async function main(){
   ]);
   report.walletSolLamports=ownerBalance;
   report.assetBalances.RAY=(ownerRAY.value||[]).map(x=>x.account.data.parsed.info.tokenAmount.amount);
-  report.pools={RAY:poolRAY,BONK:poolBONK,USDC:poolUSDC};
+  const publicPool=p=>p&&({
+    id:p.id,programId:p.programId,poolType:p.poolType,
+    mintA:p.mintA,mintB:p.mintB,liquidity:p.liquidity
+  });
+  report.pools={RAY:publicPool(poolRAY),BONK:publicPool(poolBONK),USDC:publicPool(poolUSDC)};
   report.sdkFeeAccount=CREATE_CPMM_POOL_FEE_ACC.toBase58();
   const secondPool=poolUSDC||poolBONK;
   const secondMint=poolUSDC?USDC:BONK;
@@ -81,7 +88,7 @@ async function main(){
   const runBuild=async(signer,mint,pool)=>{
     const swap=new RaydiumSwap(rpc,bs58.encode(signer.secretKey));
     swap.connection=conn;
-    const tx=await swap.buildTx('buy',0.001,mint,{id:pool.id},pool.poolType,0.03);
+    const tx=await swap.buildTx('buy',0.001,mint,pool.sdkPoolInfo,pool.poolType,0.03);
     if(!(tx instanceof VersionedTransaction))throw Error('DEX_BUILDER_DID_NOT_RETURN_V0');
     if(!tx.message.staticAccountKeys[0].equals(signer.publicKey))
       throw Error('DEX_BUILDER_PAYER_MISMATCH');
