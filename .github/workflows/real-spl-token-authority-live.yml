@@ -1,0 +1,135 @@
+name: REAL SOL SPL token create, freeze, thaw, burn, revoke, cleanup — MANUAL
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/real-spl-token-authority-live.yml'
+      - 'qa/real-spl-mint-freeze-burn-revoke-live.cjs'
+  workflow_dispatch:
+    inputs:
+      approval:
+        description: 'REAL mainnet: create test mint, freeze/thaw OWN ATA, burn all tokens, irrevocably revoke authorities, close ATA; costs network fees + unrecoverable mint rent, NO POOL'
+        required: true
+        type: choice
+        options:
+          - NOT_AUTHORIZED
+          - AUTHORIZE_REAL_SPL_TOKEN_AUTHORITY_TEST
+        default: NOT_AUTHORIZED
+permissions:
+  contents: read
+concurrency:
+  group: real-spl-token-authorities-20261211-v1
+  cancel-in-progress: false
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
+      TOKEN_REAL_QA_DIR: ${{ github.workspace }}/real-spl-token-preflight
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 69eac23ec8ed3c8a85b70bc16977334d05d4a340
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned token SDK
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Compile production bot and syntax-check live harness
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check qa/real-spl-mint-freeze-burn-revoke-live.cjs
+          (cd bot/src && ./node_modules/.bin/tsc --noEmit)
+      - name: Read-only owner balance, mint uniqueness, exact rent cost; NO SEND
+        shell: bash
+        env:
+          QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test "$DRY_RUN" = true
+          test "$JITO_ENABLED" = false
+          test -n "${QA_WALLET_BACKUP_JSON:-}"
+          mkdir -p "$TOKEN_REAL_QA_DIR"
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only \
+            qa/real-spl-mint-freeze-burn-revoke-live.cjs --preflight
+      - name: Archive read-only cost, mint and state report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: spl-authority-live-cost-preflight
+          path: ${{ github.workspace }}/real-spl-token-preflight/public-results.json
+          if-no-files-found: warn
+          retention-days: 7
+  live-seven-stages:
+    needs: preflight
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.approval == 'AUTHORIZE_REAL_SPL_TOKEN_AUTHORITY_TEST' && github.run_attempt == 1 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'false'
+      CI: 'true'
+      TOKEN_AUTHORITY_LIVE_APPROVAL: ${{ inputs.approval }}
+      TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
+      TOKEN_REAL_QA_DIR: ${{ github.workspace }}/real-spl-token-mainnet
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 69eac23ec8ed3c8a85b70bc16977334d05d4a340
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact pinned production token SDK and sender
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run seven REAL finalized SPL token authority and cleanup transactions
+        shell: bash
+        env:
+          QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$TOKEN_AUTHORITY_LIVE_APPROVAL" = AUTHORIZE_REAL_SPL_TOKEN_AUTHORITY_TEST
+          test -n "${QA_WALLET_BACKUP_JSON:-}"
+          mkdir -p "$TOKEN_REAL_QA_DIR"
+          node --check qa/real-spl-mint-freeze-burn-revoke-live.cjs
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only \
+            qa/real-spl-mint-freeze-burn-revoke-live.cjs --live
+      - name: Preserve public signatures and durable custody receipt journal even after partial failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-spl-token-authority-mainnet-finalized-records
+          path: |
+            ${{ github.workspace }}/real-spl-token-mainnet/public-results.json
+            ${{ github.workspace }}/real-spl-token-mainnet/custody-journal/*.json
+          if-no-files-found: warn
+          retention-days: 30
