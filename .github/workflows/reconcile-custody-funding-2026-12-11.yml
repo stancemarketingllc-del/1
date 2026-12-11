@@ -1,0 +1,69 @@
+name: Reconcile uncertain live custody funding signature — READ ONLY
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/reconcile-custody-funding-2026-12-11.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+    steps:
+      - name: Verify custody funding signature, exact child SOL, admin SOL and recent receipts (never send)
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const rpc=process.env.RPC_URL;
+          const sig='661hThUcBG8Ttqhu7kBji6Bvui5akcLsUS1vgRzmXbKteMtDAw8cJkkFZ9oFxQyDQ5WC4tJEDd3MaiPFSfy7MJvU';
+          const owner='J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb';
+          const child='5DCwyVYGmYCjh1TdBYSKMY7Fp7QHcWkg2UGrRq9Y54ve';
+          if(!rpc || !/^https:\/\//.test(rpc))throw Error('RPC_UNAVAILABLE');
+          const rpcCall=async(method,params)=>{
+            const r=await fetch(rpc,{
+              method:'POST',headers:{'Content-Type':'application/json'},
+              body:JSON.stringify({jsonrpc:'2.0',id:1,method,params}),
+              signal:AbortSignal.timeout(20000)
+            });
+            if(!r.ok)throw Error('RPC_HTTP_'+method+'_'+r.status);
+            const j=await r.json();
+            if(j.error)throw Error('RPC_'+method+'_ERROR_'+JSON.stringify(j.error).slice(0,160));
+            return j.result;
+          };
+          (async()=>{
+            const [sigStatus,receipt,adminBal,childBal,childHistory,childTokens,adminHistory]=await Promise.all([
+              rpcCall('getSignatureStatuses',[[sig],{searchTransactionHistory:true}]),
+              rpcCall('getTransaction',[sig,{encoding:'jsonParsed',commitment:'finalized',maxSupportedTransactionVersion:0}]),
+              rpcCall('getBalance',[owner,{commitment:'finalized'}]),
+              rpcCall('getBalance',[child,{commitment:'finalized'}]),
+              rpcCall('getSignaturesForAddress',[child,{limit:12,commitment:'finalized'}]),
+              rpcCall('getTokenAccountsByOwner',[child,{programId:'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'},{encoding:'jsonParsed',commitment:'finalized'}]),
+              rpcCall('getSignaturesForAddress',[owner,{limit:8,commitment:'finalized'}])
+            ]);
+            console.log('CUSTODY_RECONCILE_SIGNATURE_STATUS '+JSON.stringify(sigStatus.value[0]));
+            console.log('CUSTODY_RECONCILE_FINALIZED_RECEIPT '+JSON.stringify(receipt?{
+               slot:receipt.slot,err:receipt.meta?.err,fee:receipt.meta?.fee,
+               preBalances:receipt.meta?.preBalances?.slice(0,4),
+               postBalances:receipt.meta?.postBalances?.slice(0,4),
+               logs:(receipt.meta?.logMessages||[]).slice(-8),
+             }:null));
+            console.log('CUSTODY_RECONCILE_ADMIN_BALANCE_LAMPORTS '+adminBal.value);
+            console.log('CUSTODY_RECONCILE_CHILD_BALANCE_LAMPORTS '+childBal.value);
+            console.log('CUSTODY_RECONCILE_CHILD_RECENT '+JSON.stringify(childHistory.map(x=>({signature:x.signature,err:x.err,slot:x.slot}))));
+            console.log('CUSTODY_RECONCILE_ADMIN_RECENT '+JSON.stringify(adminHistory.map(x=>({signature:x.signature,err:x.err,slot:x.slot}))));
+            console.log('CUSTODY_RECONCILE_CHILD_TOKEN_ACCOUNTS '+JSON.stringify(childTokens.value.map(x=>({
+              pubkey:x.pubkey,mint:x.account?.data?.parsed?.info?.mint,
+              amount:x.account?.data?.parsed?.info?.tokenAmount?.amount
+            }))));
+            if(receipt)console.log('CUSTODY_RECONCILE_FINALIZED_TRANSACTION_PRESENT');
+            else if(childBal.value===0&&childHistory.length===0)
+              console.log('CUSTODY_RECONCILE_NO_FINALIZED_CHILD_FUNDS_OR_TRANSACTIONS');
+            else console.log('CUSTODY_RECONCILE_NEEDS_FURTHER_MANUAL_REVIEW');
+          })().catch(e=>{console.error('CUSTODY_RECONCILE_FAILED '+String(e.message).slice(0,170));process.exitCode=1});
+          NODE
