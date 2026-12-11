@@ -1,0 +1,132 @@
+name: Recover EXISTING Token-2022 QA balances and account rent — MANUAL
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/recover-existing-token2022-qa-live.yml'
+      - 'qa/token2022-recover-owned-accounts-live.cjs'
+  workflow_dispatch:
+    inputs:
+      approval:
+        description: 'Burn remaining tokens of the EXISTING test mint and close exactly two OWNED ATAs to recover rent. NO new token, NO pool, NO swaps.'
+        type: choice
+        required: true
+        options:
+          - NOT_AUTHORIZED
+          - RECOVER_EXISTING_TOKEN2022_TEST_MINT_ONLY
+        default: NOT_AUTHORIZED
+permissions:
+  contents: read
+concurrency:
+  group: token2022-existing-owned-mint-cleanup-20261211
+  cancel-in-progress: false
+jobs:
+  read-only-preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      CI: 'true'
+      TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
+      TOKEN2022_RECOVER_OUT: ${{ github.workspace }}/token2022-recover-preflight
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 144c1d43681872c8efabafa7a0c3d0d6f41ebdef
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned Token-2022 sender and SDK
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Compile bot and check recovery syntax
+        run: |
+          set -euo pipefail
+          node --check qa/token2022-recover-owned-accounts-live.cjs
+          (cd bot/src && ./node_modules/.bin/tsc --noEmit)
+      - name: Reconcile original finalized revocation and exact test balances; NO SEND
+        env:
+          QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test "$DRY_RUN" = true
+          test "$JITO_ENABLED" = false
+          test -n "${QA_WALLET_BACKUP_JSON:-}"
+          mkdir -p "$TOKEN2022_RECOVER_OUT"
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only \
+            qa/token2022-recover-owned-accounts-live.cjs --preflight
+      - name: Archive recovery-only no-send preflight report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: existing-token2022-recovery-no-send-preflight
+          path: ${{ github.workspace }}/token2022-recover-preflight/public-report.json
+          if-no-files-found: warn
+          retention-days: 10
+  live-recover-existing-only:
+    needs: read-only-preflight
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.approval == 'RECOVER_EXISTING_TOKEN2022_TEST_MINT_ONLY' && github.run_attempt == 1 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'false'
+      CI: 'true'
+      TOKEN2022_RECOVERY_APPROVAL: ${{ inputs.approval }}
+      TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
+      TOKEN2022_RECOVER_OUT: ${{ github.workspace }}/token2022-recover-live
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 144c1d43681872c8efabafa7a0c3d0d6f41ebdef
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact tested SDK and custody journal sender
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Burn only existing controlled test tokens, close both empty ATAs and verify finalized receipts
+        env:
+          QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$TOKEN2022_RECOVERY_APPROVAL" = RECOVER_EXISTING_TOKEN2022_TEST_MINT_ONLY
+          test -n "${QA_WALLET_BACKUP_JSON:-}"
+          mkdir -p "$TOKEN2022_RECOVER_OUT"
+          node --check qa/token2022-recover-owned-accounts-live.cjs
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only \
+            qa/token2022-recover-owned-accounts-live.cjs --live
+      - name: Preserve receipts even when incomplete; no private keys
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: existing-token2022-real-recovery-signed-receipts
+          path: |
+            ${{ github.workspace }}/token2022-recover-live/public-report.json
+            ${{ github.workspace }}/token2022-recover-live/custody-journal/*.json
+          if-no-files-found: warn
+          retention-days: 30
