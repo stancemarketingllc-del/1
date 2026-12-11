@@ -1,0 +1,51 @@
+name: Exact zero-balance SOL close — regression (NO BROADCAST)
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/close-wallet-exact-sol-drain-regression.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      CI: 'true'
+      RPC_URL: https://api.mainnet-beta.solana.com
+    steps:
+      - name: Checkout corrected bot revision
+        uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 2a80d814f988f414054e30b24bcae0c658b89d5d
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install locked dependencies
+        run: |
+          cd bot && npm ci --ignore-scripts --no-audit --no-fund
+          cd src && npm ci --ignore-scripts --no-audit --no-fund
+      - name: Compile bot and dashboard
+        run: |
+          set -euo pipefail
+          cd bot/src && ./node_modules/.bin/tsc --noEmit
+          cd .. && ./node_modules/.bin/tsc --noEmit
+      - name: Simulate actual production close function and broader custody regression
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = true
+          test -z "${QA_WALLET_BACKUP_JSON:-}"
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --silent \
+            tests/unit/close-wallet-exact-sol-drain.test.ts \
+            tests/unit/custody-crash-boundaries.test.ts \
+            tests/unit/custody-lifecycle-safety.test.ts \
+            tests/unit/custody-rpc-stress.test.ts \
+            tests/unit/custody-collection-100wallet.test.ts \
+            tests/unit/distribution.test.ts \
+            tests/unit/rotation-funding-lifecycle.test.ts \
+            tests/unit/trade-journal.test.ts
