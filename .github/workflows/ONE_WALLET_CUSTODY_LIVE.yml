@@ -42,7 +42,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 1c4a8e58b2b62c14a34bdbb752cc7d1a2defbe75
+          ref: 1fc70ba618abafd506d18f21ff7baa75839ebc5f
           path: bot
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -83,8 +83,8 @@ jobs:
           const WSOL = 'So11111111111111111111111111111111111111112';
           const POOL = 'HcRKPTNnd6av9CUYAPmDZFvxFNdGQQXTxqa7ysYHG12o';
           const EXPECTED_PROGRAM = 'CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C';
-          const SESSION_ID = 'qa_singlewallet_custody_20261211_v1';
-          const CHILD_DERIVATION = 'qa-singlewallet-custody-v1-2026-12-11';
+          const SESSION_ID = 'qa_singlewallet_custody_20261211_v2';
+          const CHILD_DERIVATION = 'qa-singlewallet-custody-v2-2026-12-11';
           const FUND_LAMPORTS = 10_000_000;
           const BUY_SOL = 0.001;
           const SLIPPAGE = 0.05;
@@ -394,7 +394,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 1c4a8e58b2b62c14a34bdbb752cc7d1a2defbe75
+          ref: 1fc70ba618abafd506d18f21ff7baa75839ebc5f
           path: bot
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -439,8 +439,8 @@ jobs:
           const WSOL = 'So11111111111111111111111111111111111111112';
           const POOL = 'HcRKPTNnd6av9CUYAPmDZFvxFNdGQQXTxqa7ysYHG12o';
           const EXPECTED_PROGRAM = 'CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C';
-          const SESSION_ID = 'qa_singlewallet_custody_20261211_v1';
-          const CHILD_DERIVATION = 'qa-singlewallet-custody-v1-2026-12-11';
+          const SESSION_ID = 'qa_singlewallet_custody_20261211_v2';
+          const CHILD_DERIVATION = 'qa-singlewallet-custody-v2-2026-12-11';
           const FUND_LAMPORTS = 10_000_000;
           const BUY_SOL = 0.001;
           const SLIPPAGE = 0.05;
