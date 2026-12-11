@@ -185,12 +185,37 @@ async function main(){
  if(j.error||j.result?.value?.err)
   throw Error('TOKEN2022_CREATE_SIGNED_SIM_FAILED_'+
     JSON.stringify(j.error||j.result?.value?.err).slice(0,250));
+ // Verify ALL extension instruction builders before the owner can authorize
+ // real spending. In particular the withdrawal SDK signature is
+ // (mint,destination,authority,signers,SOURCES,programId), not the reverse.
+ const transferProbe=createTransferCheckedWithFeeInstruction(
+  adminATA,mint.publicKey,childATA,owner.publicKey,
+  TRANSFER,6,FEE,[],TOKEN_2022_PROGRAM_ID);
+ const withdrawProbe=createWithdrawWithheldTokensFromAccountsInstruction(
+  mint.publicKey,adminATA,owner.publicKey,[],[childATA],TOKEN_2022_PROGRAM_ID);
+ const authorityProbes=[
+  AuthorityType.MintTokens,AuthorityType.FreezeAccount,
+  AuthorityType.TransferFeeConfig,AuthorityType.WithheldWithdraw,
+ ].map(kind=>createSetAuthorityInstruction(
+  mint.publicKey,owner.publicKey,kind,null,[],TOKEN_2022_PROGRAM_ID));
+ for(const [name,ix] of [
+   ['TRANSFER_WITH_FEE',transferProbe],['WITHDRAW_WITHHELD',withdrawProbe],
+   ...authorityProbes.map((ix,i)=>['REVOKE_'+i,ix])
+ ]){
+  if(!ix.programId.equals(TOKEN_2022_PROGRAM_ID))
+   throw Error('TOKEN2022_WRONG_INSTRUCTION_PROGRAM_'+name);
+ }
+ const withdrawalSources=withdrawProbe.keys.map(k=>k.pubkey.toBase58());
+ if(!withdrawalSources.includes(childATA.toBase58())||
+    !withdrawalSources.includes(adminATA.toBase58())||
+    !withdrawalSources.includes(mint.publicKey.toBase58()))
+  throw Error('TOKEN2022_FEE_WITHDRAWAL_MISSING_SOURCE_OR_DESTINATION');
  note('SIGNED_PREFLIGHT_PASS',{
   mint:report.mint,ownerATA:report.ownerATA,recipientATA:report.recipientATA,
   ownerBalanceLamports:ownerBalance,
   mintAccountRentLamports:mintRent,
   eachTokenAccountEstimatedRentLamports:ataRent,
-  tokenAccountCount:2,
+  tokenAccountCount:2,extensionBuilderChecks:6,
   totalInitialRentApproxLamports:mintRent+2*ataRent,
   transferFeeBasisPoints:BP,maxTransferFeeRawUnits:MAX_FEE.toString(),
   signedCreateMintSimulationUnits:j.result.value.unitsConsumed,
