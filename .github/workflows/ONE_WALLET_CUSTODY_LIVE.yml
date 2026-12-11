@@ -323,6 +323,57 @@ jobs:
           ONE_WALLET_SCRIPT
           node --check "$RUNNER_TEMP/qaOneWalletLive.cjs"
           echo 'QA_HARNESS_SYNTAX_PASS_NO_BROADCAST'
+      - name: Verify production module imports and required custody method exports without funding
+        env:
+          DRY_RUN: 'true'
+          JITO_ENABLED: 'false'
+          RPC_URL: https://api.mainnet-beta.solana.com
+          TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only <<'NODE'
+          const {createRequire}=require('module');
+          const req=createRequire(require('path').resolve('bot/src/package.json'));
+          const modules=[
+            ['./wallet',['default']],
+            ['./utility',['saveSession','distributeSol']],
+            ['./dynamicTrade',['collectSolAndTokensFromTradingWallets']],
+            ['./addedOptions',['closeTokenAccountsAndSendBalance']],
+            ['./custodyInventory',['readCustodyTokenInventory']],
+            ['./custodyJournal',['listCustodyJournal']],
+            ['./tradeJournal',['listTradeJournal']],
+            ['./qaPurchasedPosition',['exactPurchasedAmount','assertSoldOnlyNewPurchase']],
+            ['./RaydiumSwap',['default']]
+          ];
+          for(const [p,methods] of modules){
+            const m=req(p);
+            for(const method of methods)
+              if(typeof m[method]!=='function')throw Error('MISSING_METHOD '+p+'.'+method);
+          }
+          console.log('QA_PRODUCTION_CUSTODY_IMPORTS_PASS');
+          NODE
+      - name: Prove unapproved script refuses execution before any key or RPC access
+        env:
+          DRY_RUN: 'true'
+          JITO_ENABLED: 'false'
+          RPC_URL: https://api.mainnet-beta.solana.com
+          QA_CUSTODY_OUTPUT_DIR: ${{ github.workspace }}/one-wallet-qa-preflight
+          TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$QA_CUSTODY_OUTPUT_DIR"
+          set +e
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only "$RUNNER_TEMP/qaOneWalletLive.cjs" > "$RUNNER_TEMP/qa-guard-output.txt" 2>&1
+          exit_status=$?
+          set -e
+          if [ "$exit_status" -eq 0 ] || ! grep -q 'CUSTODY_QA_STOPPED APPROVED_MAINNET_RUN_REQUIRED' "$RUNNER_TEMP/qa-guard-output.txt"; then
+            echo '::error::Owner test script did not fail closed at the expected approval guard.'
+            grep 'CUSTODY_QA_STOPPED' "$RUNNER_TEMP/qa-guard-output.txt" || true
+            exit 1
+          fi
+          echo 'QA_NO_APPROVAL_FAIL_CLOSED_PASS — no key, no RPC write, no transaction'
   live-custody:
     needs: preflight
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.approval == 'RUN_ONE_WALLET_CUSTODY_QA' && github.run_attempt == 1 }}
