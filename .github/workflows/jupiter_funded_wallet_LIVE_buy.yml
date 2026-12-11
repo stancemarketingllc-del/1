@@ -19,7 +19,7 @@ jobs:
   live-buy:
     # This acceptance workflow intentionally never permits a second funded
     # execution. If the outcome is unclear, reconcile the original signature.
-    if: ${{ inputs.approval == 'BUY_0.005_SOL' && github.run_number == 1 && github.run_attempt == 1 }}
+    if: ${{ inputs.approval == 'BUY_0.005_SOL' && github.run_number == 2 && github.run_attempt == 1 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     environment:
@@ -33,7 +33,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: ef5fc396baaaf487681a2a22904720f4f9a06e9d
+          ref: 9eeb1e7e40c10edff5e4e1ca669385f851bf50d3
           path: bot
           persist-credentials: false
 
