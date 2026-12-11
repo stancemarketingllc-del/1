@@ -329,10 +329,15 @@ async function main(){
    mint.publicKey,owner.publicKey,AuthorityType.WithheldWithdraw,null,[],TOKEN_2022_PROGRAM_ID)
  ));
  m=await readMint(conn,mint.publicKey);
- if(m.info.mintAuthority!==null||m.info.freezeAuthority!==null||
-    m.fee.transferFeeConfigAuthority!==null||
-    m.fee.withdrawWithheldAuthority!==null)
-  throw Error('TOKEN2022_AUTHORITIES_NOT_ALL_NULL');
+ // Token-2022 fee authorities encode revoked as OptionalNonZeroPubkey(0):
+ // the pinned SDK exposes the default SystemProgram public key rather
+ // than null, unlike the base SPL mint's nullable authority fields.
+ const revoked=x=>x===null||x===undefined||
+   x.toBase58?.()==='11111111111111111111111111111111';
+ if(![m.info.mintAuthority,m.info.freezeAuthority,
+   m.fee.transferFeeConfigAuthority,
+   m.fee.withdrawWithheldAuthority].every(revoked))
+  throw Error('TOKEN2022_AUTHORITIES_NOT_ALL_REVOKED');
  note('REAL_TOKEN2022_FOUR_AUTHORITY_REVOKES_VERIFIED',{
   mintAuthority:null,freezeAuthority:null,feeConfigAuthority:null,
   withheldWithdrawAuthority:null
@@ -371,9 +376,10 @@ async function main(){
   readMint(conn,mint.publicKey),
  ]);
  if(closedAdmin!==null||closedChild!==null||finalMint.info.supply!==0n||
-    finalMint.info.mintAuthority!==null||finalMint.info.freezeAuthority!==null||
-    finalMint.fee.transferFeeConfigAuthority!==null||
-    finalMint.fee.withdrawWithheldAuthority!==null)
+    ![finalMint.info.mintAuthority,finalMint.info.freezeAuthority,
+      finalMint.fee.transferFeeConfigAuthority,
+      finalMint.fee.withdrawWithheldAuthority].every(x=>x===null||x===undefined||
+      x.toBase58?.()==='11111111111111111111111111111111'))
   throw Error('TOKEN2022_FINAL_ACCOUNT_CLEANUP_NOT_VERIFIED');
  report.passed=true;
  note('ALL_NINE_REAL_MAINNET_TOKEN2022_STAGES_PASS',{
