@@ -1,0 +1,66 @@
+name: SPL mint freeze thaw burn authority revoke — SIGNED MAINNET SIMULATION ONLY
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/token-authority-no-spend-acceptance.yml'
+      - 'qa/token-mint-freeze-thaw-burn-revoke-sim.cjs'
+permissions:
+  contents: read
+jobs:
+  simulate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment:
+      name: ENV
+    env:
+      CI: 'true'
+      RPC_URL: ${{ secrets.RPC_URL }}
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
+      AUTHORITY_QA_OUTPUT: ${{ github.workspace }}/authority-mainnet-no-spend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: beb1d5a0fa64ccec9074494b6aa21ef35fbf48af
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact pinned Solana token program SDK
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Syntax checks before signed, no-broadcast mainnet test
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check qa/token-mint-freeze-thaw-burn-revoke-sim.cjs
+          test "$DRY_RUN" = true
+          test "$JITO_ENABLED" = false
+          (cd bot/src && ./node_modules/.bin/tsc --noEmit)
+      - name: Simulate 9 real token instructions using mainnet RPC, no submission
+        shell: bash
+        env:
+          QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test -n "${QA_WALLET_BACKUP_JSON:-}"
+          mkdir -p "$AUTHORITY_QA_OUTPUT"
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only \
+            qa/token-mint-freeze-thaw-burn-revoke-sim.cjs
+      - name: Save non-secret signed simulation results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: solana-spl-authority-mainnet-sim-no-broadcast
+          path: ${{ github.workspace }}/authority-mainnet-no-spend/results.json
+          if-no-files-found: warn
+          retention-days: 14
