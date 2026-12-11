@@ -129,6 +129,43 @@ async function main(){
   recoverableRentLamports:adminRent+kidRent,
   estimatedNetworkFeeBudgetLamports:50000,noBroadcast:!live
  });
+ // Before accepting ANY live recovery spending, sign and simulate the
+ // complete four-instruction burn+close sequence against current mainnet state.
+ // This proves both authority signatures and Token-2022 extension closure
+ // rules while leaving the actual test accounts untouched.
+ const preview=new Transaction().add(
+  createBurnCheckedInstruction(kidATA,mint.publicKey,kid.publicKey,
+    BEFORE_CHILD,6,[],tokenProgram),
+  createBurnCheckedInstruction(adminATA,mint.publicKey,owner.publicKey,
+    BEFORE_OWNER,6,[],tokenProgram),
+  createCloseAccountInstruction(kidATA,owner.publicKey,kid.publicKey,[],tokenProgram),
+  createCloseAccountInstruction(adminATA,owner.publicKey,owner.publicKey,[],tokenProgram)
+ );
+ const block=await conn.getLatestBlockhash('finalized');
+ preview.feePayer=owner.publicKey;
+ preview.recentBlockhash=block.blockhash;
+ preview.sign(owner,kid);
+ const wire=preview.serialize();
+ if(wire.length>1232)throw Error('TOKEN2022_RECOVERY_SIGNED_PREVIEW_TOO_LARGE');
+ const simRes=await fetch(rpc,{
+  method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({jsonrpc:'2.0',id:200,method:'simulateTransaction',params:[
+   wire.toString('base64'),
+   {encoding:'base64',sigVerify:true,replaceRecentBlockhash:false,
+    commitment:'confirmed'}
+  ]}),signal:AbortSignal.timeout(22000)
+ });
+ if(!simRes.ok)throw Error('TOKEN2022_RECOVERY_SIGNED_SIM_HTTP_'+simRes.status);
+ const sim=await simRes.json();
+ if(sim.error||sim.result?.value?.err)
+  throw Error('TOKEN2022_RECOVERY_SIGNED_SIM_FAILED_'+
+    JSON.stringify(sim.error||sim.result?.value?.err).slice(0,260));
+ log('FOUR_RECOVERY_INSTRUCTIONS_SIGNED_SIMULATION_PASS',{
+  signerCount:preview.signatures.length,
+  instructionCount:preview.instructions.length,
+  wireBytes:wire.length,unitsConsumed:sim.result.value.unitsConsumed,
+  noBroadcast:!live,realBalanceStillUnchanged:true
+ });
  if(!live)return;
  process.env.BOT_SESSION_ID=SESSION;
  process.env.CUSTODY_JOURNAL_DIR=path.join(root,'custody-journal');
