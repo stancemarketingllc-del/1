@@ -1,0 +1,23 @@
+name: Read-only reconciliation of Jupiter live QA attempt 2
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/jupiter-second-attempt-reconcile.yml]
+permissions:
+  contents: read
+jobs:
+  reconcile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Check chain status of both authorized signatures and funded wallet
+        shell: bash
+        run: |
+          set -euo pipefail
+          endpoint=https://solana-rpc.publicnode.com
+          jsonrpc() { curl -fsS --max-time 15 -H 'Content-Type: application/json' -d "$1" "$endpoint"; }
+          echo 'RECONCILE_EXISTING_FUNDED_WALLET'
+          jsonrpc '{"jsonrpc":"2.0","id":1,"method":"getSignatureStatuses","params":[["4cBLdJc92FYSHTtWFph5RivHRyY7QedNNF9EFkJwZyPRdcbPY7r898tahnuqrYqqDjsb9L4SmcqMxaFK527VVPyR","YznR9eDew2HyHye5pNtR8DiM7oAq6841PMwh37CwHytvziskKUAqbBG5oA4HPm6xP2MqXpK8MinJmJm4q5vbB5X"],{"searchTransactionHistory":true}]}' | jq -c '{statuses:.result.value,error:.error}'
+          jsonrpc '{"jsonrpc":"2.0","id":2,"method":"getBalance","params":["J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb",{"commitment":"finalized"}]}' | jq -c '{balanceLamports:.result.value,error:.error}'
+          jsonrpc '{"jsonrpc":"2.0","id":3,"method":"getSignaturesForAddress","params":["J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb",{"limit":3,"commitment":"finalized"}]}' | jq -c '{recent:.result[:3] | map({signature,slot,err}),error:.error}'
+          jsonrpc '{"jsonrpc":"2.0","id":4,"method":"getTokenAccountsByOwner","params":["J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb",{"mint":"J8xJDFv4WL4JaFqWqiEwmE5NY44mYcCH7ZxjxmeJJXbU"},{"encoding":"jsonParsed","commitment":"finalized"}]}' | jq -c '{tokenAccounts:.result.value | map({address:.pubkey,amount:.account.data.parsed.info.tokenAmount.amount}),error:.error}'
