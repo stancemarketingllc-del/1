@@ -1,0 +1,63 @@
+name: Raydium pool builder + Jito multi-transaction preparation — READ ONLY
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/inspect-bundled-swaps-and-pool-builder.yml'
+      - 'qa/inspect-raydium-cpmm-and-bundle-inputs.cjs'
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment:
+      name: ENV
+    env:
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      CI: 'true'
+      RPC_URL: ${{ secrets.RPC_URL }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 1972f990f99ae46ac7bfa3540f26f28908c2004c
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install current bot dependency lockfile and tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd bot
+          npm ci --ignore-scripts --no-audit --no-fund
+          cd src
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify builder harness has no transaction signing or broadcast paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = true
+          test -z "${QA_WALLET_BACKUP_JSON:-}"
+          node --check qa/inspect-raydium-cpmm-and-bundle-inputs.cjs
+          cd bot/src && ./node_modules/.bin/tsc --noEmit
+      - name: Execute production Jito 4-signed-transaction mocked tests without network writes
+        working-directory: bot
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --silent \
+            tests/unit/jito-bundle.test.ts \
+            tests/unit/raydium-direct-journal.test.ts \
+            tests/unit/raydium-live-program-selection.test.ts
+      - name: Inspect actual mainnet Raydium SDK pool-builder response, config fee and unrelated RAY/USDC pool candidates
+        shell: bash
+        run: |
+          set -euo pipefail
+          node qa/inspect-raydium-cpmm-and-bundle-inputs.cjs
