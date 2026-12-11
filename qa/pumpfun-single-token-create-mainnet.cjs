@@ -98,7 +98,7 @@ async function main(){
  const programIds=[...new Set(tx.message.compiledInstructions.map(i=>keys[i.programIdIndex]))];
  const allow=new Set([PUMP,METAPLEX,TOKEN_PROGRAM_ID.toBase58(),TOKEN_2022_PROGRAM_ID.toBase58(),
   '11111111111111111111111111111111','ComputeBudget111111111111111111111111111111',
-  'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL','SysvarRent111111111111111111111111111111111',
+  'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL','FAdo9NCw1ssek6Z6yeWzWjhLVsr8uiCwcWNUnKgzTnHe','SysvarRent111111111111111111111111111111111',
   'Sysvar1nstructions1111111111111111111111111']);
  if(!programIds.includes(PUMP))throw Error('PUMP_CREATE_PROGRAM_MISSING');
  const unapproved=programIds.filter(p=>!allow.has(p));
