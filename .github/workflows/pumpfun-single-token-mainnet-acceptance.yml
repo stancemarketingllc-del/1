@@ -1,0 +1,143 @@
+name: One REAL Pump.fun QA token creation — manual approval
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/pumpfun-single-token-mainnet-acceptance.yml'
+      - 'qa/pumpfun-single-token-create-mainnet.cjs'
+      - 'qa/fixtures/pumpfun-launch-qa.json'
+  workflow_dispatch:
+    inputs:
+      approval:
+        description: 'REAL mainnet: Create one public QA token through production PumpPortal builder; maximum modeled owner debit 0.025 SOL. No snipe, volume, Jito, or pool.'
+        required: true
+        type: choice
+        options:
+          - NOT_AUTHORIZED
+          - AUTHORIZE_ONE_PUMPFUN_QA_TOKEN_CREATE_MAINNET
+        default: NOT_AUTHORIZED
+permissions:
+  contents: read
+concurrency:
+  group: one-pumpfun-qa-create-20261211-v1
+  cancel-in-progress: false
+jobs:
+  signed-no-send:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      CI: 'true'
+      LAUNCH_TOKEN_NAME: 'Stance Pump Launch QA 2026'
+      LAUNCH_TOKEN_SYMBOL: 'SPQA26'
+      LAUNCH_PUMPFUN_DEV_BUY_SOL: '0.0001'
+      PUMPSWAP_PRIORITY_FEE_SOL: '0.00005'
+      PUMPFUN_CREATE_QA_OUT: ${{ github.workspace }}/pumpfun-create-preflight
+      TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: c53c73a6e378c19b5fb17fb11899bc60c9196880
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact source lockfile
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify real production Pump.fun builder and QA harness
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check qa/pumpfun-single-token-create-mainnet.cjs
+          (cd bot/src && ./node_modules/.bin/tsc --noEmit)
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only -e "const {buildCreateTx}=require('./bot/src/launch/pumpfunLaunch');if(typeof buildCreateTx!=='function')process.exit(2); console.log('ACTUAL_PUMP_CREATE_BUILDER_AVAILABLE')"
+      - name: Real endpoint builder, one funded owner, signed mainnet simulation ONLY
+        shell: bash
+        env:
+          QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test "$DRY_RUN" = true
+          test "$JITO_ENABLED" = false
+          test -n "$QA_WALLET_BACKUP_JSON"
+          mkdir -p "$PUMPFUN_CREATE_QA_OUT"
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only qa/pumpfun-single-token-create-mainnet.cjs --preflight
+      - name: Save public signed transaction simulation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pumpfun-single-token-no-send-preflight
+          path: ${{ github.workspace }}/pumpfun-create-preflight/public-results.json
+          if-no-files-found: warn
+          retention-days: 10
+  live-one-public-test-token:
+    needs: signed-no-send
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.approval == 'AUTHORIZE_ONE_PUMPFUN_QA_TOKEN_CREATE_MAINNET' && github.run_attempt == 1 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'false'
+      CI: 'true'
+      LAUNCH_TOKEN_NAME: 'Stance Pump Launch QA 2026'
+      LAUNCH_TOKEN_SYMBOL: 'SPQA26'
+      LAUNCH_PUMPFUN_DEV_BUY_SOL: '0.0001'
+      PUMPSWAP_PRIORITY_FEE_SOL: '0.00005'
+      PUMPFUN_CREATE_APPROVAL: ${{ inputs.approval }}
+      PUMPFUN_CREATE_QA_OUT: ${{ github.workspace }}/pumpfun-create-mainnet
+      TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: c53c73a6e378c19b5fb17fb11899bc60c9196880
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact source lockfile
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Create ONE public QA token with signed transaction; verify finalized state
+        shell: bash
+        env:
+          QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$PUMPFUN_CREATE_APPROVAL" = AUTHORIZE_ONE_PUMPFUN_QA_TOKEN_CREATE_MAINNET
+          test "$DRY_RUN" = false
+          test "$JITO_ENABLED" = false
+          test -n "$QA_WALLET_BACKUP_JSON"
+          mkdir -p "$PUMPFUN_CREATE_QA_OUT"
+          node --check qa/pumpfun-single-token-create-mainnet.cjs
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only qa/pumpfun-single-token-create-mainnet.cjs --live
+      - name: Preserve only public signature journal for reconciliation (even after failure)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: one-public-pumpfun-token-mainnet-receipt
+          path: ${{ github.workspace }}/pumpfun-create-mainnet/public-results.json
+          if-no-files-found: warn
+          retention-days: 30
