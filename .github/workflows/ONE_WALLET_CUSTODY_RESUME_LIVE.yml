@@ -1,0 +1,719 @@
+name: Resume existing funded QA wallet — LIVE RAY trade, collect and sweep
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/ONE_WALLET_CUSTODY_RESUME_LIVE.yml'
+  workflow_dispatch:
+    inputs:
+      approval:
+        description: 'REAL SOL: use existing funded QA wallet (no new funding); buy/sell RAY and return recoverable SOL. Select RESUME_FUNDED_CHILD_CUSTODY_QA'
+        required: true
+        type: choice
+        options:
+          - NOT_AUTHORIZED
+          - RESUME_FUNDED_CHILD_CUSTODY_QA
+        default: NOT_AUTHORIZED
+
+permissions:
+  contents: read
+
+concurrency:
+  group: one-wallet-resume-custody-2026-12-11-v1
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.run_attempt == 1) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Validate explicit live-trading authorization
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        env:
+          LIVE_APPROVAL: ${{ inputs.approval }}
+        run: |
+          if [ "$LIVE_APPROVAL" != 'RESUME_FUNDED_CHILD_CUSTODY_QA' ]; then
+            echo '::error::Select RESUME_FUNDED_CHILD_CUSTODY_QA in the approval dropdown before starting the live custody test.'
+            exit 1
+          fi
+          echo 'Live custody authorization recognized; no funds spent during validation.'
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 078bc478bce2a4e8cc6d375dc89b56c8f7a25fee
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact bot dependencies
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Compile bot source before authorizing any transaction
+        working-directory: bot/src
+        run: ./node_modules/.bin/tsc --noEmit
+      - name: Verify embedded one-wallet acceptance harness syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/qaOneWalletLive.cjs" <<'ONE_WALLET_SCRIPT'
+          'use strict';
+          /**
+           * Real Solana mainnet one-wallet custody acceptance — OWNER RUN ONLY.
+           * Exercises production bot helpers: saveSession, distributeSol, RaydiumSwap,
+           * collectSolAndTokensFromTradingWallets, closeTokenAccountsAndSendBalance.
+           * The wallet is deterministically recoverable from the existing QA owner secret.
+           * No automatic retry, timed schedule, trading loop, or Jito bundles.
+           */
+          const fs = require('fs');
+          const path = require('path');
+          const crypto = require('crypto');
+          const { createRequire } = require('module');
+          const req = createRequire(path.resolve('bot/src/package.json'));
+          const bs58 = req('bs58');
+          const { Connection, Keypair, PublicKey } = req('@solana/web3.js');
+          const { Raydium } = req('@raydium-io/raydium-sdk-v2');
+          const { exactPurchasedAmount, assertSoldOnlyNewPurchase } = req('./qaPurchasedPosition');
+          
+          const OWNER = 'J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb';
+          const GENESIS = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
+          const RAY = '4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R';
+          const WSOL = 'So11111111111111111111111111111111111111112';
+          const POOL = 'HcRKPTNnd6av9CUYAPmDZFvxFNdGQQXTxqa7ysYHG12o';
+          const EXPECTED_PROGRAM = 'CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C';
+          const SESSION_ID = 'qa_singlewallet_custody_20261211_resume_v1';
+          const CHILD_DERIVATION = 'qa-singlewallet-custody-v2-2026-12-11';
+          const FUND_LAMPORTS = 0; // no new funding
+          const BUY_SOL = 0.001;
+          const SLIPPAGE = 0.05;
+          const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+          const scrub = value => String(value && value.message || value)
+            .replace(/https?:\/\/[^\s]+/g, '[RPC URL hidden]').slice(0, 450);
+          const facts = { version: 1, stage: 'initial', owner: OWNER, sessionId: SESSION_ID,
+            pool: POOL, mint: RAY, intendedFundingLamports: FUND_LAMPORTS,
+            intendedBuySol: BUY_SOL, broadcasts: [], verifiedReceipts: [] };
+          
+          const qaDir = process.env.QA_CUSTODY_OUTPUT_DIR;
+          if (!qaDir || !path.isAbsolute(qaDir)) throw Error('QA_OUTPUT_DIR_MISSING');
+          fs.mkdirSync(qaDir, { recursive: true, mode: 0o700 });
+          const writeFacts = () => fs.writeFileSync(path.join(qaDir, 'public-results.json'),
+            JSON.stringify(facts, null, 2), { mode: 0o600 });
+          const log = (kind, data) => { facts.stage = kind; writeFacts();
+            console.log('CUSTODY_QA_' + kind + ' ' + JSON.stringify(data)); };
+          
+          async function balance(conn, owner, mint) {
+            const r = await conn.getParsedTokenAccountsByOwner(owner, {mint: new PublicKey(mint)}, 'finalized');
+            let units = 0n, decimals = undefined;
+            for (const item of r.value) {
+              const x = item.account.data.parsed.info.tokenAmount;
+              if (decimals !== undefined && x.decimals !== decimals) throw Error('TOKEN_DECIMALS_DISAGREE');
+              decimals = x.decimals;
+              units += BigInt(x.amount);
+            }
+            if (decimals === undefined) {
+              const mintInfo = await conn.getParsedAccountInfo(new PublicKey(mint), 'finalized');
+              decimals = mintInfo.value?.data?.parsed?.info?.decimals;
+            }
+            if (!Number.isInteger(decimals) || decimals < 0 || decimals > 18)
+              throw Error('TOKEN_DECIMALS_UNKNOWN');
+            return {units, decimals};
+          }
+          function ownerUnits(meta, owner, mint, field) {
+            return (meta[field] || []).filter(x=>x.owner===owner && x.mint===mint)
+              .reduce((sum,x)=>sum+BigInt(x.uiTokenAmount.amount),0n);
+          }
+          async function finalized(conn, signature, { payer, direction, mint, program }) {
+            if (!signature || !/^[1-9A-HJ-NP-Za-km-z]{60,100}$/.test(signature))
+              throw Error('BAD_SIGNATURE');
+            for (let i = 0; i < 32; i++) {
+              let tx;
+              try {tx = await conn.getTransaction(signature,{commitment:'finalized',maxSupportedTransactionVersion:0});}
+              catch(e) {tx = null;}
+              if (tx) {
+                if (tx.meta?.err) throw Error('FINALIZED_TX_FAILED '+signature+' '+JSON.stringify(tx.meta.err));
+                if (tx.transaction.signatures[0]!==signature) throw Error('RECEIPT_SIGNATURE_MISMATCH');
+                const m = tx.transaction.message;
+                const keys = 'staticAccountKeys' in m ?
+                  [...m.staticAccountKeys,...(tx.meta.loadedAddresses?.writable||[]),...(tx.meta.loadedAddresses?.readonly||[])] : m.accountKeys;
+                const addresses = keys.map(k=>k.toBase58());
+                if (addresses[0] !== payer) throw Error('RECEIPT_PAYER_MISMATCH');
+                if (program) {
+                  const ixs = 'compiledInstructions' in m ? m.compiledInstructions : m.instructions;
+                  if (!ixs.some(ix=>addresses[ix.programIdIndex]===program))
+                    throw Error('RECEIPT_DEX_PROGRAM_MISMATCH');
+                }
+                const tokenDelta = mint ?
+                  ownerUnits(tx.meta,payer,mint,'postTokenBalances')-ownerUnits(tx.meta,payer,mint,'preTokenBalances') : 0n;
+                if (direction==='buy' && tokenDelta<=0n) throw Error('RECEIPT_BUY_NO_TOKENS');
+                if (direction==='sell' && tokenDelta>=0n) throw Error('RECEIPT_SELL_NO_TOKEN_OUTFLOW');
+                const receipt = {signature,slot:tx.slot,feeLamports:tx.meta.fee,payer,
+                  tokenDeltaBaseUnits:tokenDelta.toString(),direction:direction||'custody',
+                  solDeltaLamports: (
+                    BigInt(tx.meta.postBalances[0])-BigInt(tx.meta.preBalances[0])
+                  ).toString(),url:'https://solscan.io/tx/'+signature};
+                if (facts.verifiedReceipts.some(x=>x.signature===signature)) return {receipt,tokenDelta};
+                facts.verifiedReceipts.push(receipt);
+                writeFacts();
+                console.log('CUSTODY_QA_FINALIZED '+JSON.stringify(receipt));
+                return {receipt,tokenDelta};
+              }
+              await pause(1700);
+            }
+            throw Error('RECEIPT_OUTCOME_UNKNOWN '+signature+' DO_NOT_RETRY');
+          }
+          async function main() {
+            writeFacts();
+            if (process.argv[2]!=='--broadcast' || process.argv.length!==3 ||
+                process.env.DRY_RUN!=='false' || process.env.JITO_ENABLED!=='false' ||
+                process.env.CUSTODY_QA_APPROVAL!=='RESUME_FUNDED_CHILD_CUSTODY_QA')
+              throw Error('APPROVED_MAINNET_RUN_REQUIRED');
+            if (!/^https:\/\//.test(process.env.RPC_URL||'')) throw Error('SECURE_RPC_REQUIRED');
+            const raw=process.env.QA_WALLET_BACKUP_JSON;
+            if (!raw || raw.length > 2000) throw Error('WALLET_BACKUP_MISSING');
+            delete process.env.QA_WALLET_BACKUP_JSON;
+            const input=JSON.parse(raw);
+            if (!Array.isArray(input)||input.length!==64||input.some(x=>!Number.isInteger(x)||x<0||x>255))
+              throw Error('WALLET_BACKUP_INVALID');
+            const adminKey=Keypair.fromSecretKey(Uint8Array.from(input));
+            input.fill(0);
+            if (adminKey.publicKey.toBase58() !== OWNER) throw Error('UNEXPECTED_OWNER_WALLET');
+          
+            // Dedicated key material is reproducible from the existing owner-only secret.
+            // After a runner crash the child can be recovered with this code, the QA
+            // secret, and the same static derivation label. Never print the key itself.
+            const seed=crypto.createHmac('sha512',adminKey.secretKey)
+              .update(CHILD_DERIVATION).digest().subarray(0,32);
+            const childKey=Keypair.fromSeed(seed);
+            seed.fill(0);
+            const childAddress=childKey.publicKey.toBase58();
+            facts.childWallet=childAddress;
+            facts.recovery='Derive again with HMAC-SHA512(owner 64-byte secret, '+CHILD_DERIVATION+') first 32 bytes';
+            writeFacts();
+          
+            // Derive AES key from QA owner secret, never commit plaintext credentials.
+            process.env.SESSION_ENCRYPTION_KEY=crypto.createHmac('sha256',adminKey.secretKey)
+              .update('qa-encrypted-backup-'+CHILD_DERIVATION).digest('hex');
+            process.env.SESSION_DIR=path.join(qaDir,'sessions');
+            process.env.TRADE_JOURNAL_DIR=path.join(qaDir,'trade-journal');
+            process.env.CUSTODY_JOURNAL_DIR=path.join(qaDir,'custody-journal');
+            process.env.BOT_SESSION_ID=SESSION_ID;
+          
+            // Require production code only AFTER setting encrypted backup and journal paths.
+            const WalletWithNumber=req('./wallet').default;
+            const { swapConfig }=req('./swapConfig');
+            const { saveSession, distributeSol }=req('./utility');
+            const { collectSolAndTokensFromTradingWallets }=req('./dynamicTrade');
+            const { closeTokenAccountsAndSendBalance }=req('./addedOptions');
+            const { readCustodyTokenInventory }=req('./custodyInventory');
+            const { listCustodyJournal }=req('./custodyJournal');
+            const { listTradeJournal }=req('./tradeJournal');
+            const RaydiumSwap=req('./RaydiumSwap').default;
+            if (swapConfig.DRY_RUN || swapConfig.JITO_ENABLED ||
+                swapConfig.SESSION_DIR!==process.env.SESSION_DIR ||
+                swapConfig.SESSION_ENCRYPTION_KEY.length!==64)
+              throw Error('BOT_RUNTIME_CONFIGURATION_UNSAFE');
+          
+            const conn=new Connection(process.env.RPC_URL,{commitment:'confirmed'});
+            if ((await conn.getGenesisHash())!==GENESIS) throw Error('WRONG_SOLANA_NETWORK');
+            // The previous workflow already funded this one recoverable wallet.
+            // Reconcile the UNKNOWN buy and all balances before ANY new broadcast.
+            const previousBuySig='3pZpCvY4uJGu8vZkfimrxWbc4BMbayrZjLKjnWPLFBWMGeTCfLtKiMLMZspWjDsFAFeK5QMd4oouqcnCsbb7KYWm';
+            const previousFundingSig='3HxieD8RJTjhh8hdha3cVQbd9oYKehF1qZUQcVjiHWXJYVoFVPcVPEiev9CgCaK6RTaqmts7C4UndnxjxWYWBHnW';
+            if ((await conn.getBlockHeight('finalized')) < 458087000)
+              throw Error('PRIOR_SWAP_BLOCKHASH_EXPIRY_NOT_ESTABLISHED');
+            const [priorReceipt,priorStatus,childSol,childInventory,childHistory]=await Promise.all([
+              conn.getTransaction(previousBuySig,{commitment:'finalized',maxSupportedTransactionVersion:0}),
+              conn.getSignatureStatus(previousBuySig,{searchTransactionHistory:true}),
+              conn.getBalance(childKey.publicKey,'finalized'),
+              readCustodyTokenInventory(conn,childKey.publicKey),
+              conn.getSignaturesForAddress(childKey.publicKey,{limit:25,commitment:'finalized'}),
+            ]);
+            if (priorReceipt || priorStatus.value || childSol!==9_850_000 ||
+                childInventory.length!==0 || childHistory.length!==1 ||
+                childHistory[0]?.signature!==previousFundingSig ||
+                childHistory[0]?.err!==null)
+              throw Error('FUNDED_CHILD_PRIOR_SWAP_OR_BALANCE_NOT_RECONCILED_NO_BROADCAST');
+            log('FUNDED_CHILD_RECONCILED',{childWallet:childAddress,
+              previousBuySig,existingChildLamports:childSol,childHistoryCount:childHistory.length});
+            const adminBefore=await conn.getBalance(adminKey.publicKey,'finalized');
+            if (adminBefore<30_000_000) throw Error('ADMIN_BELOW_MINIMUM_0_03_SOL');
+            const adminRayBefore=await balance(conn,adminKey.publicKey,RAY);
+          
+            const admin=WalletWithNumber.fromPrivateKey(bs58.encode(adminKey.secretKey),0);
+            const child=WalletWithNumber.fromPrivateKey(bs58.encode(childKey.secretKey),1);
+            const filename=SESSION_ID+'_session.json';
+            fs.mkdirSync(process.env.SESSION_DIR,{recursive:true,mode:0o700});
+            if (!await saveSession(admin,[child],process.env.SESSION_DIR,'SingleWalletCustodyQA',
+               new Date().toISOString(),RAY,null,filename)) throw Error('ENCRYPTED_SESSION_SAVE_FAILED');
+            const backup=JSON.parse(fs.readFileSync(path.join(process.env.SESSION_DIR,filename),'utf8'));
+            if (!backup.admin.privateKey.includes(':') || !backup.wallets[0].privateKey.includes(':') ||
+                backup.wallets[0].address!==childAddress) throw Error('ENCRYPTED_RECOVERY_BACKUP_UNVERIFIED');
+            log('BACKUP_OK',{childWallet:childAddress,initialOwnerLamports:adminBefore,
+                initialOwnerRayBaseUnits:adminRayBefore.units.toString(),backupEncrypted:true});
+          
+            // Fetch exact same Raydium CPMM pool already proven in live five-venue QA.
+            const sdk=await Raydium.load({owner:childKey,connection:conn,cluster:'mainnet',
+                disableFeatureCheck:true,disableLoadToken:true,blockhashCommitment:'confirmed'});
+            const poolAccount=await conn.getAccountInfo(new PublicKey(POOL),'confirmed');
+            if (!poolAccount?.owner.equals(new PublicKey(EXPECTED_PROGRAM))) throw Error('POOL_PROGRAM_INVALID');
+            const pools=await sdk.api.fetchPoolById({ids:POOL});
+            const p=pools.find(x=>x.id===POOL && x.programId===EXPECTED_PROGRAM &&
+              [x.mintA.address,x.mintB.address].includes(RAY) &&
+              [x.mintA.address,x.mintB.address].includes(WSOL));
+            if (!p) throw Error('RAY_CPMM_POOL_LOOKUP_FAILED');
+            log('PREFLIGHT_OK',{childWallet:childAddress,pool:POOL,adminBalanceLamports:adminBefore});
+          
+            // Funding was finalized and verified in run #7: do not fund
+            // again, do not charge another platform distribution fee.
+            const fundedLamports=await conn.getBalance(childKey.publicKey,'finalized');
+            if (fundedLamports!==9_850_000)
+              throw Error('PRE_EXISTING_FUNDING_BALANCE_CHANGED_NO_BROADCAST');
+            facts.fundedLamports=fundedLamports;
+            log('PREVIOUS_FUNDING_CONFIRMED',{childWallet:childAddress,
+              fundedLamports,noNewFunding:true});
+          
+            const adapter=new RaydiumSwap(process.env.RPC_URL,child.privateKey);
+            const tokenBefore=await balance(conn,childKey.publicKey,RAY);
+            if (tokenBefore.units!==0n) throw Error('UNEXPECTED_PRIOR_RAY_TOKENS');
+            const buySig=await adapter.swap('buy',BUY_SOL,RAY,p,'CPMM',SLIPPAGE);
+            facts.broadcasts.push({stage:'buy',signature:buySig});writeFacts();
+            const buy=await finalized(conn,buySig,{payer:childAddress,direction:'buy',mint:RAY,program:EXPECTED_PROGRAM});
+            const afterBuy=await balance(conn,childKey.publicKey,RAY);
+            const purchased=exactPurchasedAmount(tokenBefore.units,afterBuy.units,buy.tokenDelta,afterBuy.decimals);
+            log('BUY_FINALIZED',{signature:buySig,boughtUnits:purchased.purchasedBaseUnits.toString()});
+          
+            const sellSig=await adapter.swap('sell',purchased.adapterAmount,RAY,p,'CPMM',SLIPPAGE);
+            facts.broadcasts.push({stage:'sell',signature:sellSig});writeFacts();
+            const sell=await finalized(conn,sellSig,{payer:childAddress,direction:'sell',mint:RAY,program:EXPECTED_PROGRAM});
+            const afterSell=await balance(conn,childKey.publicKey,RAY);
+            assertSoldOnlyNewPurchase(tokenBefore.units,afterSell.units,purchased.purchasedBaseUnits,sell.tokenDelta);
+            log('SELL_FINALIZED',{signature:sellSig,soldUnits:purchased.purchasedBaseUnits.toString()});
+          
+            // These are the same production helpers used in wallet settlement and closure.
+            const collected=await collectSolAndTokensFromTradingWallets(admin,[child],RAY,conn);
+            if (!collected.tokenTransfersCompleted || !collected.solTransfersCompleted)
+              throw Error('COLLECTION_INCOMPLETE_DO_NOT_AUTO_RETRY');
+            log('COLLECTION_CONFIRMED',{remainingChildLamports:await conn.getBalance(childKey.publicKey,'finalized')});
+            await closeTokenAccountsAndSendBalance(admin,[child],RAY,conn);
+            const remainingInventory=await readCustodyTokenInventory(conn,childKey.publicKey);
+            if (remainingInventory.length>0) throw Error('CHILD_TOKEN_ACCOUNTS_STILL_OPEN');
+            const finalChildSol=await conn.getBalance(childKey.publicKey,'finalized');
+            if (finalChildSol>50_000) throw Error('CHILD_SOL_RESIDUAL_EXCEEDS_QA_DUST');
+            const adminRayAfter=await balance(conn,adminKey.publicKey,RAY);
+            if (adminRayAfter.units!==adminRayBefore.units)
+              throw Error('ADMIN_EXISTING_RAY_POSITION_CHANGED');
+            const custody=listCustodyJournal(SESSION_ID);
+            const trades=listTradeJournal(SESSION_ID);
+            if (custody.length<1 || trades.length!==2 ||
+                custody.some(x=>x.state!=='confirmed') || trades.some(x=>x.state!=='confirmed'))
+              throw Error('SETTLEMENT_JOURNAL_HAS_UNCONFIRMED_SIGNATURES');
+            for (const entry of custody) {
+              await finalized(conn,entry.signature,{payer:entry.payer});
+            }
+            const finalAdminSol=await conn.getBalance(adminKey.publicKey,'finalized');
+            facts.finalOwnerLamports=finalAdminSol;
+            facts.finalChildLamports=finalChildSol;
+            facts.custodySignatures=custody.map(x=>({signature:x.signature,state:x.state}));
+            facts.tradeSignatures=trades.map(x=>({signature:x.signature,state:x.state}));
+            log('ALL_LIVE_CUSTODY_PASS',{childWallet:childAddress,
+              signedCustodyTransfers:custody.length,buy:buySig,sell:sellSig,
+              initialOwnerLamports:adminBefore,finalOwnerLamports:finalAdminSol,
+              finalChildLamports:finalChildSol,adminRayPreserved:true});
+          }
+          
+          main().catch(e=>{
+            const message=scrub(e);
+            facts.error=message;
+            facts.failedStage=facts.stage;
+            writeFacts();
+            console.error('CUSTODY_QA_STOPPED '+message);
+            console.error('CUSTODY_QA_RECOVERY_OWNER='+OWNER+' CHILD='+(facts.childWallet||'NOT_DERIVED')+
+              ' (inspect receipt journals and encrypted session backup; do not rerun funded workflow)');
+            process.exitCode=1;
+          });
+          ONE_WALLET_SCRIPT
+          node --check "$RUNNER_TEMP/qaOneWalletLive.cjs"
+          echo 'QA_HARNESS_SYNTAX_PASS_NO_BROADCAST'
+      - name: Verify production module imports and required custody method exports without funding
+        env:
+          DRY_RUN: 'true'
+          JITO_ENABLED: 'false'
+          RPC_URL: https://api.mainnet-beta.solana.com
+          TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only <<'NODE'
+          const {createRequire}=require('module');
+          const req=createRequire(require('path').resolve('bot/src/package.json'));
+          const modules=[
+            ['./wallet',['default']],
+            ['./utility',['saveSession','distributeSol']],
+            ['./dynamicTrade',['collectSolAndTokensFromTradingWallets']],
+            ['./addedOptions',['closeTokenAccountsAndSendBalance']],
+            ['./custodyInventory',['readCustodyTokenInventory']],
+            ['./custodyJournal',['listCustodyJournal']],
+            ['./tradeJournal',['listTradeJournal']],
+            ['./qaPurchasedPosition',['exactPurchasedAmount','assertSoldOnlyNewPurchase']],
+            ['./RaydiumSwap',['default']]
+          ];
+          for(const [p,methods] of modules){
+            const m=req(p);
+            for(const method of methods)
+              if(typeof m[method]!=='function')throw Error('MISSING_METHOD '+p+'.'+method);
+          }
+          console.log('QA_PRODUCTION_CUSTODY_IMPORTS_PASS');
+          NODE
+      - name: Prove unapproved script refuses execution before any key or RPC access
+        env:
+          DRY_RUN: 'true'
+          JITO_ENABLED: 'false'
+          RPC_URL: https://api.mainnet-beta.solana.com
+          QA_CUSTODY_OUTPUT_DIR: ${{ github.workspace }}/one-wallet-qa-preflight
+          TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$QA_CUSTODY_OUTPUT_DIR"
+          set +e
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only "$RUNNER_TEMP/qaOneWalletLive.cjs" > "$RUNNER_TEMP/qa-guard-output.txt" 2>&1
+          exit_status=$?
+          set -e
+          if [ "$exit_status" -eq 0 ] || ! grep -q 'CUSTODY_QA_STOPPED APPROVED_MAINNET_RUN_REQUIRED' "$RUNNER_TEMP/qa-guard-output.txt"; then
+            echo '::error::Owner test script did not fail closed at the expected approval guard.'
+            grep 'CUSTODY_QA_STOPPED' "$RUNNER_TEMP/qa-guard-output.txt" || true
+            exit 1
+          fi
+          echo 'QA_NO_APPROVAL_FAIL_CLOSED_PASS — no key, no RPC write, no transaction'
+  live-custody:
+    needs: preflight
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.approval == 'RESUME_FUNDED_CHILD_CUSTODY_QA' && github.run_attempt == 1 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'false'
+      DIST_JITTER_PERCENT: '0'
+      CI: 'true'
+      CUSTODY_QA_APPROVAL: ${{ inputs.approval }}
+      QA_CUSTODY_OUTPUT_DIR: ${{ github.workspace }}/one-wallet-qa-resume-records
+      TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 078bc478bce2a4e8cc6d375dc89b56c8f7a25fee
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact bot dependencies
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Resume funded QA wallet: REAL CPMM buy/sell then collect and sweep
+        shell: bash
+        env:
+          QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test -n "${RPC_URL:-}" || { echo 'Configured RPC_URL missing'; exit 2; }
+          test -n "${QA_WALLET_BACKUP_JSON:-}" || { echo 'QA wallet secret missing'; exit 2; }
+          mkdir -p "$QA_CUSTODY_OUTPUT_DIR"
+          cat > "$RUNNER_TEMP/qaOneWalletLive.cjs" <<'ONE_WALLET_SCRIPT'
+          'use strict';
+          /**
+           * Real Solana mainnet one-wallet custody acceptance — OWNER RUN ONLY.
+           * Exercises production bot helpers: saveSession, distributeSol, RaydiumSwap,
+           * collectSolAndTokensFromTradingWallets, closeTokenAccountsAndSendBalance.
+           * The wallet is deterministically recoverable from the existing QA owner secret.
+           * No automatic retry, timed schedule, trading loop, or Jito bundles.
+           */
+          const fs = require('fs');
+          const path = require('path');
+          const crypto = require('crypto');
+          const { createRequire } = require('module');
+          const req = createRequire(path.resolve('bot/src/package.json'));
+          const bs58 = req('bs58');
+          const { Connection, Keypair, PublicKey } = req('@solana/web3.js');
+          const { Raydium } = req('@raydium-io/raydium-sdk-v2');
+          const { exactPurchasedAmount, assertSoldOnlyNewPurchase } = req('./qaPurchasedPosition');
+          
+          const OWNER = 'J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb';
+          const GENESIS = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
+          const RAY = '4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R';
+          const WSOL = 'So11111111111111111111111111111111111111112';
+          const POOL = 'HcRKPTNnd6av9CUYAPmDZFvxFNdGQQXTxqa7ysYHG12o';
+          const EXPECTED_PROGRAM = 'CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C';
+          const SESSION_ID = 'qa_singlewallet_custody_20261211_resume_v1';
+          const CHILD_DERIVATION = 'qa-singlewallet-custody-v2-2026-12-11';
+          const FUND_LAMPORTS = 0; // no new funding
+          const BUY_SOL = 0.001;
+          const SLIPPAGE = 0.05;
+          const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+          const scrub = value => String(value && value.message || value)
+            .replace(/https?:\/\/[^\s]+/g, '[RPC URL hidden]').slice(0, 450);
+          const facts = { version: 1, stage: 'initial', owner: OWNER, sessionId: SESSION_ID,
+            pool: POOL, mint: RAY, intendedFundingLamports: FUND_LAMPORTS,
+            intendedBuySol: BUY_SOL, broadcasts: [], verifiedReceipts: [] };
+          
+          const qaDir = process.env.QA_CUSTODY_OUTPUT_DIR;
+          if (!qaDir || !path.isAbsolute(qaDir)) throw Error('QA_OUTPUT_DIR_MISSING');
+          fs.mkdirSync(qaDir, { recursive: true, mode: 0o700 });
+          const writeFacts = () => fs.writeFileSync(path.join(qaDir, 'public-results.json'),
+            JSON.stringify(facts, null, 2), { mode: 0o600 });
+          const log = (kind, data) => { facts.stage = kind; writeFacts();
+            console.log('CUSTODY_QA_' + kind + ' ' + JSON.stringify(data)); };
+          
+          async function balance(conn, owner, mint) {
+            const r = await conn.getParsedTokenAccountsByOwner(owner, {mint: new PublicKey(mint)}, 'finalized');
+            let units = 0n, decimals = undefined;
+            for (const item of r.value) {
+              const x = item.account.data.parsed.info.tokenAmount;
+              if (decimals !== undefined && x.decimals !== decimals) throw Error('TOKEN_DECIMALS_DISAGREE');
+              decimals = x.decimals;
+              units += BigInt(x.amount);
+            }
+            if (decimals === undefined) {
+              const mintInfo = await conn.getParsedAccountInfo(new PublicKey(mint), 'finalized');
+              decimals = mintInfo.value?.data?.parsed?.info?.decimals;
+            }
+            if (!Number.isInteger(decimals) || decimals < 0 || decimals > 18)
+              throw Error('TOKEN_DECIMALS_UNKNOWN');
+            return {units, decimals};
+          }
+          function ownerUnits(meta, owner, mint, field) {
+            return (meta[field] || []).filter(x=>x.owner===owner && x.mint===mint)
+              .reduce((sum,x)=>sum+BigInt(x.uiTokenAmount.amount),0n);
+          }
+          async function finalized(conn, signature, { payer, direction, mint, program }) {
+            if (!signature || !/^[1-9A-HJ-NP-Za-km-z]{60,100}$/.test(signature))
+              throw Error('BAD_SIGNATURE');
+            for (let i = 0; i < 32; i++) {
+              let tx;
+              try {tx = await conn.getTransaction(signature,{commitment:'finalized',maxSupportedTransactionVersion:0});}
+              catch(e) {tx = null;}
+              if (tx) {
+                if (tx.meta?.err) throw Error('FINALIZED_TX_FAILED '+signature+' '+JSON.stringify(tx.meta.err));
+                if (tx.transaction.signatures[0]!==signature) throw Error('RECEIPT_SIGNATURE_MISMATCH');
+                const m = tx.transaction.message;
+                const keys = 'staticAccountKeys' in m ?
+                  [...m.staticAccountKeys,...(tx.meta.loadedAddresses?.writable||[]),...(tx.meta.loadedAddresses?.readonly||[])] : m.accountKeys;
+                const addresses = keys.map(k=>k.toBase58());
+                if (addresses[0] !== payer) throw Error('RECEIPT_PAYER_MISMATCH');
+                if (program) {
+                  const ixs = 'compiledInstructions' in m ? m.compiledInstructions : m.instructions;
+                  if (!ixs.some(ix=>addresses[ix.programIdIndex]===program))
+                    throw Error('RECEIPT_DEX_PROGRAM_MISMATCH');
+                }
+                const tokenDelta = mint ?
+                  ownerUnits(tx.meta,payer,mint,'postTokenBalances')-ownerUnits(tx.meta,payer,mint,'preTokenBalances') : 0n;
+                if (direction==='buy' && tokenDelta<=0n) throw Error('RECEIPT_BUY_NO_TOKENS');
+                if (direction==='sell' && tokenDelta>=0n) throw Error('RECEIPT_SELL_NO_TOKEN_OUTFLOW');
+                const receipt = {signature,slot:tx.slot,feeLamports:tx.meta.fee,payer,
+                  tokenDeltaBaseUnits:tokenDelta.toString(),direction:direction||'custody',
+                  solDeltaLamports: (
+                    BigInt(tx.meta.postBalances[0])-BigInt(tx.meta.preBalances[0])
+                  ).toString(),url:'https://solscan.io/tx/'+signature};
+                if (facts.verifiedReceipts.some(x=>x.signature===signature)) return {receipt,tokenDelta};
+                facts.verifiedReceipts.push(receipt);
+                writeFacts();
+                console.log('CUSTODY_QA_FINALIZED '+JSON.stringify(receipt));
+                return {receipt,tokenDelta};
+              }
+              await pause(1700);
+            }
+            throw Error('RECEIPT_OUTCOME_UNKNOWN '+signature+' DO_NOT_RETRY');
+          }
+          async function main() {
+            writeFacts();
+            if (process.argv[2]!=='--broadcast' || process.argv.length!==3 ||
+                process.env.DRY_RUN!=='false' || process.env.JITO_ENABLED!=='false' ||
+                process.env.CUSTODY_QA_APPROVAL!=='RESUME_FUNDED_CHILD_CUSTODY_QA')
+              throw Error('APPROVED_MAINNET_RUN_REQUIRED');
+            if (!/^https:\/\//.test(process.env.RPC_URL||'')) throw Error('SECURE_RPC_REQUIRED');
+            const raw=process.env.QA_WALLET_BACKUP_JSON;
+            if (!raw || raw.length > 2000) throw Error('WALLET_BACKUP_MISSING');
+            delete process.env.QA_WALLET_BACKUP_JSON;
+            const input=JSON.parse(raw);
+            if (!Array.isArray(input)||input.length!==64||input.some(x=>!Number.isInteger(x)||x<0||x>255))
+              throw Error('WALLET_BACKUP_INVALID');
+            const adminKey=Keypair.fromSecretKey(Uint8Array.from(input));
+            input.fill(0);
+            if (adminKey.publicKey.toBase58() !== OWNER) throw Error('UNEXPECTED_OWNER_WALLET');
+          
+            // Dedicated key material is reproducible from the existing owner-only secret.
+            // After a runner crash the child can be recovered with this code, the QA
+            // secret, and the same static derivation label. Never print the key itself.
+            const seed=crypto.createHmac('sha512',adminKey.secretKey)
+              .update(CHILD_DERIVATION).digest().subarray(0,32);
+            const childKey=Keypair.fromSeed(seed);
+            seed.fill(0);
+            const childAddress=childKey.publicKey.toBase58();
+            facts.childWallet=childAddress;
+            facts.recovery='Derive again with HMAC-SHA512(owner 64-byte secret, '+CHILD_DERIVATION+') first 32 bytes';
+            writeFacts();
+          
+            // Derive AES key from QA owner secret, never commit plaintext credentials.
+            process.env.SESSION_ENCRYPTION_KEY=crypto.createHmac('sha256',adminKey.secretKey)
+              .update('qa-encrypted-backup-'+CHILD_DERIVATION).digest('hex');
+            process.env.SESSION_DIR=path.join(qaDir,'sessions');
+            process.env.TRADE_JOURNAL_DIR=path.join(qaDir,'trade-journal');
+            process.env.CUSTODY_JOURNAL_DIR=path.join(qaDir,'custody-journal');
+            process.env.BOT_SESSION_ID=SESSION_ID;
+          
+            // Require production code only AFTER setting encrypted backup and journal paths.
+            const WalletWithNumber=req('./wallet').default;
+            const { swapConfig }=req('./swapConfig');
+            const { saveSession, distributeSol }=req('./utility');
+            const { collectSolAndTokensFromTradingWallets }=req('./dynamicTrade');
+            const { closeTokenAccountsAndSendBalance }=req('./addedOptions');
+            const { readCustodyTokenInventory }=req('./custodyInventory');
+            const { listCustodyJournal }=req('./custodyJournal');
+            const { listTradeJournal }=req('./tradeJournal');
+            const RaydiumSwap=req('./RaydiumSwap').default;
+            if (swapConfig.DRY_RUN || swapConfig.JITO_ENABLED ||
+                swapConfig.SESSION_DIR!==process.env.SESSION_DIR ||
+                swapConfig.SESSION_ENCRYPTION_KEY.length!==64)
+              throw Error('BOT_RUNTIME_CONFIGURATION_UNSAFE');
+          
+            const conn=new Connection(process.env.RPC_URL,{commitment:'confirmed'});
+            if ((await conn.getGenesisHash())!==GENESIS) throw Error('WRONG_SOLANA_NETWORK');
+            // The previous workflow already funded this one recoverable wallet.
+            // Reconcile the UNKNOWN buy and all balances before ANY new broadcast.
+            const previousBuySig='3pZpCvY4uJGu8vZkfimrxWbc4BMbayrZjLKjnWPLFBWMGeTCfLtKiMLMZspWjDsFAFeK5QMd4oouqcnCsbb7KYWm';
+            const previousFundingSig='3HxieD8RJTjhh8hdha3cVQbd9oYKehF1qZUQcVjiHWXJYVoFVPcVPEiev9CgCaK6RTaqmts7C4UndnxjxWYWBHnW';
+            if ((await conn.getBlockHeight('finalized')) < 458087000)
+              throw Error('PRIOR_SWAP_BLOCKHASH_EXPIRY_NOT_ESTABLISHED');
+            const [priorReceipt,priorStatus,childSol,childInventory,childHistory]=await Promise.all([
+              conn.getTransaction(previousBuySig,{commitment:'finalized',maxSupportedTransactionVersion:0}),
+              conn.getSignatureStatus(previousBuySig,{searchTransactionHistory:true}),
+              conn.getBalance(childKey.publicKey,'finalized'),
+              readCustodyTokenInventory(conn,childKey.publicKey),
+              conn.getSignaturesForAddress(childKey.publicKey,{limit:25,commitment:'finalized'}),
+            ]);
+            if (priorReceipt || priorStatus.value || childSol!==9_850_000 ||
+                childInventory.length!==0 || childHistory.length!==1 ||
+                childHistory[0]?.signature!==previousFundingSig ||
+                childHistory[0]?.err!==null)
+              throw Error('FUNDED_CHILD_PRIOR_SWAP_OR_BALANCE_NOT_RECONCILED_NO_BROADCAST');
+            log('FUNDED_CHILD_RECONCILED',{childWallet:childAddress,
+              previousBuySig,existingChildLamports:childSol,childHistoryCount:childHistory.length});
+            const adminBefore=await conn.getBalance(adminKey.publicKey,'finalized');
+            if (adminBefore<30_000_000) throw Error('ADMIN_BELOW_MINIMUM_0_03_SOL');
+            const adminRayBefore=await balance(conn,adminKey.publicKey,RAY);
+          
+            const admin=WalletWithNumber.fromPrivateKey(bs58.encode(adminKey.secretKey),0);
+            const child=WalletWithNumber.fromPrivateKey(bs58.encode(childKey.secretKey),1);
+            const filename=SESSION_ID+'_session.json';
+            fs.mkdirSync(process.env.SESSION_DIR,{recursive:true,mode:0o700});
+            if (!await saveSession(admin,[child],process.env.SESSION_DIR,'SingleWalletCustodyQA',
+               new Date().toISOString(),RAY,null,filename)) throw Error('ENCRYPTED_SESSION_SAVE_FAILED');
+            const backup=JSON.parse(fs.readFileSync(path.join(process.env.SESSION_DIR,filename),'utf8'));
+            if (!backup.admin.privateKey.includes(':') || !backup.wallets[0].privateKey.includes(':') ||
+                backup.wallets[0].address!==childAddress) throw Error('ENCRYPTED_RECOVERY_BACKUP_UNVERIFIED');
+            log('BACKUP_OK',{childWallet:childAddress,initialOwnerLamports:adminBefore,
+                initialOwnerRayBaseUnits:adminRayBefore.units.toString(),backupEncrypted:true});
+          
+            // Fetch exact same Raydium CPMM pool already proven in live five-venue QA.
+            const sdk=await Raydium.load({owner:childKey,connection:conn,cluster:'mainnet',
+                disableFeatureCheck:true,disableLoadToken:true,blockhashCommitment:'confirmed'});
+            const poolAccount=await conn.getAccountInfo(new PublicKey(POOL),'confirmed');
+            if (!poolAccount?.owner.equals(new PublicKey(EXPECTED_PROGRAM))) throw Error('POOL_PROGRAM_INVALID');
+            const pools=await sdk.api.fetchPoolById({ids:POOL});
+            const p=pools.find(x=>x.id===POOL && x.programId===EXPECTED_PROGRAM &&
+              [x.mintA.address,x.mintB.address].includes(RAY) &&
+              [x.mintA.address,x.mintB.address].includes(WSOL));
+            if (!p) throw Error('RAY_CPMM_POOL_LOOKUP_FAILED');
+            log('PREFLIGHT_OK',{childWallet:childAddress,pool:POOL,adminBalanceLamports:adminBefore});
+          
+            // Funding was finalized and verified in run #7: do not fund
+            // again, do not charge another platform distribution fee.
+            const fundedLamports=await conn.getBalance(childKey.publicKey,'finalized');
+            if (fundedLamports!==9_850_000)
+              throw Error('PRE_EXISTING_FUNDING_BALANCE_CHANGED_NO_BROADCAST');
+            facts.fundedLamports=fundedLamports;
+            log('PREVIOUS_FUNDING_CONFIRMED',{childWallet:childAddress,
+              fundedLamports,noNewFunding:true});
+          
+            const adapter=new RaydiumSwap(process.env.RPC_URL,child.privateKey);
+            const tokenBefore=await balance(conn,childKey.publicKey,RAY);
+            if (tokenBefore.units!==0n) throw Error('UNEXPECTED_PRIOR_RAY_TOKENS');
+            const buySig=await adapter.swap('buy',BUY_SOL,RAY,p,'CPMM',SLIPPAGE);
+            facts.broadcasts.push({stage:'buy',signature:buySig});writeFacts();
+            const buy=await finalized(conn,buySig,{payer:childAddress,direction:'buy',mint:RAY,program:EXPECTED_PROGRAM});
+            const afterBuy=await balance(conn,childKey.publicKey,RAY);
+            const purchased=exactPurchasedAmount(tokenBefore.units,afterBuy.units,buy.tokenDelta,afterBuy.decimals);
+            log('BUY_FINALIZED',{signature:buySig,boughtUnits:purchased.purchasedBaseUnits.toString()});
+          
+            const sellSig=await adapter.swap('sell',purchased.adapterAmount,RAY,p,'CPMM',SLIPPAGE);
+            facts.broadcasts.push({stage:'sell',signature:sellSig});writeFacts();
+            const sell=await finalized(conn,sellSig,{payer:childAddress,direction:'sell',mint:RAY,program:EXPECTED_PROGRAM});
+            const afterSell=await balance(conn,childKey.publicKey,RAY);
+            assertSoldOnlyNewPurchase(tokenBefore.units,afterSell.units,purchased.purchasedBaseUnits,sell.tokenDelta);
+            log('SELL_FINALIZED',{signature:sellSig,soldUnits:purchased.purchasedBaseUnits.toString()});
+          
+            // These are the same production helpers used in wallet settlement and closure.
+            const collected=await collectSolAndTokensFromTradingWallets(admin,[child],RAY,conn);
+            if (!collected.tokenTransfersCompleted || !collected.solTransfersCompleted)
+              throw Error('COLLECTION_INCOMPLETE_DO_NOT_AUTO_RETRY');
+            log('COLLECTION_CONFIRMED',{remainingChildLamports:await conn.getBalance(childKey.publicKey,'finalized')});
+            await closeTokenAccountsAndSendBalance(admin,[child],RAY,conn);
+            const remainingInventory=await readCustodyTokenInventory(conn,childKey.publicKey);
+            if (remainingInventory.length>0) throw Error('CHILD_TOKEN_ACCOUNTS_STILL_OPEN');
+            const finalChildSol=await conn.getBalance(childKey.publicKey,'finalized');
+            if (finalChildSol>50_000) throw Error('CHILD_SOL_RESIDUAL_EXCEEDS_QA_DUST');
+            const adminRayAfter=await balance(conn,adminKey.publicKey,RAY);
+            if (adminRayAfter.units!==adminRayBefore.units)
+              throw Error('ADMIN_EXISTING_RAY_POSITION_CHANGED');
+            const custody=listCustodyJournal(SESSION_ID);
+            const trades=listTradeJournal(SESSION_ID);
+            if (custody.length<1 || trades.length!==2 ||
+                custody.some(x=>x.state!=='confirmed') || trades.some(x=>x.state!=='confirmed'))
+              throw Error('SETTLEMENT_JOURNAL_HAS_UNCONFIRMED_SIGNATURES');
+            for (const entry of custody) {
+              await finalized(conn,entry.signature,{payer:entry.payer});
+            }
+            const finalAdminSol=await conn.getBalance(adminKey.publicKey,'finalized');
+            facts.finalOwnerLamports=finalAdminSol;
+            facts.finalChildLamports=finalChildSol;
+            facts.custodySignatures=custody.map(x=>({signature:x.signature,state:x.state}));
+            facts.tradeSignatures=trades.map(x=>({signature:x.signature,state:x.state}));
+            log('ALL_LIVE_CUSTODY_PASS',{childWallet:childAddress,
+              signedCustodyTransfers:custody.length,buy:buySig,sell:sellSig,
+              initialOwnerLamports:adminBefore,finalOwnerLamports:finalAdminSol,
+              finalChildLamports:finalChildSol,adminRayPreserved:true});
+          }
+          
+          main().catch(e=>{
+            const message=scrub(e);
+            facts.error=message;
+            facts.failedStage=facts.stage;
+            writeFacts();
+            console.error('CUSTODY_QA_STOPPED '+message);
+            console.error('CUSTODY_QA_RECOVERY_OWNER='+OWNER+' CHILD='+(facts.childWallet||'NOT_DERIVED')+
+              ' (inspect receipt journals and encrypted session backup; do not rerun funded workflow)');
+            process.exitCode=1;
+          });
+          ONE_WALLET_SCRIPT
+          node --check "$RUNNER_TEMP/qaOneWalletLive.cjs"
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only "$RUNNER_TEMP/qaOneWalletLive.cjs" --broadcast
+      - name: Retain encrypted recovery and non-secret signed receipt journals
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: one-wallet-custody-resume-recovery-records
+          path: |
+            ${{ github.workspace }}/one-wallet-qa-resume-records/public-results.json
+            ${{ github.workspace }}/one-wallet-qa-resume-records/sessions/*_session.json
+            ${{ github.workspace }}/one-wallet-qa-resume-records/custody-journal/*.json
+            ${{ github.workspace }}/one-wallet-qa-resume-records/trade-journal/*.json
+          if-no-files-found: warn
+          retention-days: 30
