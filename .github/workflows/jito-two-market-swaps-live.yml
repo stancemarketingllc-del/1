@@ -1,0 +1,146 @@
+name: Live two-market Jito bundled swaps + custody — MANUAL APPROVAL
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/jito-two-market-swaps-live.yml'
+      - 'qa/jito-two-independent-spot-swaps-live.cjs'
+  workflow_dispatch:
+    inputs:
+      approval:
+        description: 'Spend real SOL once: 0.008 SOL child funding, 0.001 SOL each RAY+USDC buy, Jito tip and fees, then sell/recover'
+        required: true
+        type: choice
+        options:
+          - NOT_AUTHORIZED
+          - AUTHORIZE_TWO_MARKET_JITO_BUNDLE
+        default: NOT_AUTHORIZED
+permissions:
+  contents: read
+concurrency:
+  group: jito-two-different-markets-live-qa-20261211
+  cancel-in-progress: false
+jobs:
+  read-only-preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      CI: 'true'
+      TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
+      JITO_MULTI_QA_OUT: ${{ github.workspace }}/jito-independent-preflight
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 6fefeb2f208e7b36b196e755831563692f03100f
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install locked application + bot dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd bot
+          npm ci --ignore-scripts --no-audit --no-fund
+          cd src
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Compile both production launch and DEX modules; check live script syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check qa/jito-two-independent-spot-swaps-live.cjs
+          cd bot/src
+          ./node_modules/.bin/tsc --noEmit
+          cd ..
+          ./node_modules/.bin/tsc --noEmit
+      - name: Check two live Solana pools and fresh deterministic recovery child, no signing or send
+        shell: bash
+        env:
+          QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test "$DRY_RUN" = true
+          test "$JITO_ENABLED" = false
+          test -n "${QA_WALLET_BACKUP_JSON:-}"
+          mkdir -p "$JITO_MULTI_QA_OUT"
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only \
+            qa/jito-two-independent-spot-swaps-live.cjs --preflight
+      - name: Preserve public, non-broadcast pool/owner readiness results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jito-two-market-preflight-public-record
+          path: ${{ github.workspace }}/jito-independent-preflight/public-results.json
+          if-no-files-found: warn
+          retention-days: 7
+  one-live-jito-two-swaps:
+    needs: read-only-preflight
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.approval == 'AUTHORIZE_TWO_MARKET_JITO_BUNDLE' && github.run_attempt == 1 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 17
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'true'
+      JITO_BLOCK_ENGINE_URL: https://ny.mainnet.block-engine.jito.wtf
+      CI: 'true'
+      BOT_JITO_QA_APPROVAL: ${{ inputs.approval }}
+      TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
+      JITO_MULTI_QA_OUT: ${{ github.workspace }}/jito-independent-live
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 6fefeb2f208e7b36b196e755831563692f03100f
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact tested bot dependencies
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Execute ONE approved Jito RAY+USDC spot bundle and real wallet recovery
+        shell: bash
+        env:
+          QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$BOT_JITO_QA_APPROVAL" = AUTHORIZE_TWO_MARKET_JITO_BUNDLE
+          test -n "${QA_WALLET_BACKUP_JSON:-}"
+          mkdir -p "$JITO_MULTI_QA_OUT"
+          node --check qa/jito-two-independent-spot-swaps-live.cjs
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only \
+            qa/jito-two-independent-spot-swaps-live.cjs --live
+      - name: Archive encrypted recovery key and all transaction receipts even if partial
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jito-two-market-live-encrypted-recovery-and-receipts
+          path: |
+            ${{ github.workspace }}/jito-independent-live/public-results.json
+            ${{ github.workspace }}/jito-independent-live/sessions/*_session.json
+            ${{ github.workspace }}/jito-independent-live/trade-journal/*.json
+            ${{ github.workspace }}/jito-independent-live/custody-journal/*.json
+          if-no-files-found: warn
+          retention-days: 30
