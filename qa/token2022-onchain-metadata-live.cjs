@@ -24,7 +24,7 @@ const APPROVAL='AUTHORIZE_REAL_TOKEN2022_METADATA_MAINNET';
 const INITIAL_NAME='Stance Solana Metadata QA';
 const FINAL_NAME='Stance Solana Metadata QA v2';
 const SYMBOL='SMDQA';
-const URI='https://example.com/solana-metadata-qa.json';
+const URI='https://raw.githubusercontent.com/stancemarketingllc-del/1/main/qa/fixtures/token2022-metadata.json';
 const mode=process.argv[2],live=mode==='--live';
 if(!['--preflight','--live'].includes(mode))throw Error('EXPLICIT_MODE_REQUIRED');
 if(live && (
@@ -93,6 +93,17 @@ async function main(){
  if(!live)for(const key of ['sendTransaction','sendRawTransaction','sendEncodedTransaction'])
   conn[key]=()=>{throw Error('PREFLIGHT_BROADCAST_FORBIDDEN')};
  if((await conn.getGenesisHash())!==GENESIS)throw Error('NOT_SOLANA_MAINNET');
+
+ const response=await fetch(URI,{signal:AbortSignal.timeout(12000)});
+ if(!response.ok)throw Error('OFFCHAIN_METADATA_JSON_HTTP_'+response.status);
+ const external=await response.json();
+ if(external.name!==FINAL_NAME||external.symbol!==SYMBOL||
+    typeof external.image!=='string'||!external.image.startsWith('https://'))
+   throw Error('OFFCHAIN_METADATA_JSON_CONTENT_MISMATCH');
+ const img=await fetch(external.image,{signal:AbortSignal.timeout(12000)});
+ if(!img.ok || !(img.headers.get('content-type')||'').includes('image/'))
+   throw Error('OFFCHAIN_METADATA_IMAGE_UNAVAILABLE_'+img.status);
+ record('OFFCHAIN_JSON_IMAGE_VERIFIED',{uri:URI,image:external.image,offchainName:external.name,offchainSymbol:external.symbol});
  const already=await conn.getAccountInfo(mint.publicKey,'finalized');
  if(already)throw Error('METADATA_QA_MINT_ALREADY_EXISTS_NEVER_RERUN');
  const maxMetadata={updateAuthority:owner.publicKey,mint:mint.publicKey,
