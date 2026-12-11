@@ -1,0 +1,70 @@
+name: REAL mainnet signed classic SPL Metaplex metadata simulation — NO SEND
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/real-spl-metaplex-signed-mainnet-preflight.yml'
+      - 'qa/real-spl-metaplex-metadata-signed-sim.cjs'
+      - 'qa/fixtures/legacy-spl-metadata-qa.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: real-spl-metaplex-signed-sim-20261211-v1
+  cancel-in-progress: false
+jobs:
+  funded-qa-mainnet:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 13
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      CI: 'true'
+      TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
+      SPL_METADATA_QA_OUT: ${{ github.workspace }}/spl-metaplex-mainnet-preflight
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: b2c020ba7a0615a684269bbd37b9b04983ed324d
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install actual locked Solana SDK dependencies
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Confirm no-spend harness syntax and production builder
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check qa/real-spl-metaplex-metadata-signed-sim.cjs
+          (cd bot/src && ./node_modules/.bin/tsc --noEmit)
+      - name: Simulate signed actual SPL+Metaplex mint on Solana mainnet, verify returned accounts
+        shell: bash
+        env:
+          QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test "$DRY_RUN" = true
+          test "$JITO_ENABLED" = false
+          test -n "$QA_WALLET_BACKUP_JSON"
+          mkdir -p "$SPL_METADATA_QA_OUT"
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only qa/real-spl-metaplex-metadata-signed-sim.cjs
+      - name: Archive redacted mainnet simulation receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-spl-metaplex-signed-simulation-receipt
+          path: ${{ github.workspace }}/spl-metaplex-mainnet-preflight/results.json
+          if-no-files-found: warn
+          retention-days: 14
