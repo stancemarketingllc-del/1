@@ -11,8 +11,8 @@ const {TOKEN_2022_PROGRAM_ID,getMint,getAccount,getTokenMetadata,getMetadataPoin
 const {buildToken2022MintWithMetadata}=req('./launch/token2022Metadata');
 const EXPECTED_OWNER='J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb';
 const MAINNET='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
-const fields={name:'Stance Token2022 OnMint Builder QA',symbol:'T22BQA',
- uri:'https://raw.githubusercontent.com/stancemarketingllc-del/1/main/qa/fixtures/token2022-metadata.json'};
+const fields={name:'Stance Token2022 Builder QA',symbol:'T22BQA',
+ uri:'https://raw.githubusercontent.com/stancemarketingllc-del/1/main/qa/fixtures/token2022-integrated-metadata.json'};
 const out=process.env.TOKEN2022_INTEGRATION_OUT;
 if(!out||!path.isAbsolute(out)||process.env.DRY_RUN!=='true'||
  process.env.JITO_ENABLED!=='false'||!/^https:\/\//.test(process.env.RPC_URL||''))
