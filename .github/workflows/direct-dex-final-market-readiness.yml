@@ -1,0 +1,93 @@
+name: Direct DEX five-venue market readiness (NO TRANSACTIONS)
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/direct-dex-final-market-readiness.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  read-only-market-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      RPC_URL: https://solana-rpc.publicnode.com
+      DRY_RUN: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 9a7bf4b00ba366a20f20aa11e96ff42721546986
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact locked dependencies
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Check five precise venues on current Solana mainnet; never sign or send
+        working-directory: bot/src
+        shell: bash
+        run: |
+          set -euo pipefail
+          node -r ts-node/register/transpile-only <<'NODE'
+          const {Connection,Keypair,PublicKey}=require('@solana/web3.js');
+          const {Raydium}=require('@raydium-io/raydium-sdk-v2');
+          const {verifySolQuotedPumpMarket}=require('./pumpMarketValidation');
+          const {swapConfig}=require('./swapConfig');
+          const SOL='So11111111111111111111111111111111111111112';
+          const RAY='4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R';
+          const BONK='DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
+          const cfg=[
+            ['CPMM',RAY,'HcRKPTNnd6av9CUYAPmDZFvxFNdGQQXTxqa7ysYHG12o',swapConfig.RAYDIUM_CPMM],
+            ['AMM',RAY,'AVs9TA4nWDzfPJE9gGVNJMVhcQy3V9PGazuz33BfG2RA',swapConfig.RAYDIUM_AMM_V4],
+            ['CLMM',BONK,'GtKKKs3yaPdHbQd2aZS4SfWhy8zQ988BJGnKNndLxYsN',swapConfig.RAYDIUM_CLMM]
+          ];
+          const conn=new Connection(process.env.RPC_URL,{commitment:'confirmed',disableRetryOnRateLimit:true});
+          const j=async(url)=>{const r=await fetch(url,{signal:AbortSignal.timeout(16000)});if(!r.ok)throw Error('HTTP_'+r.status);return r.json()};
+          (async()=>{
+            const genesis=await conn.getGenesisHash();
+            if(genesis!=='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d')throw Error('MAINNET_GENESIS_MISMATCH');
+            console.log('OFFICIAL_MAINNET_GENESIS_PASS '+genesis);
+            const sdk=await Raydium.load({owner:Keypair.generate(),connection:conn,
+              cluster:'mainnet',disableFeatureCheck:true,disableLoadToken:true,blockhashCommitment:'confirmed'});
+            for(const [type,mint,id,program] of cfg){
+              const account=await conn.getAccountInfo(new PublicKey(id),'confirmed');
+              if(!account||account.owner.toBase58()!==program)throw Error('POOL_OWNER_MISMATCH_'+type);
+              const pools=await sdk.api.fetchPoolById({ids:id});
+              const p=pools.find(p=>p.id===id&&p.programId===program&&
+                [p.mintA?.address,p.mintB?.address].includes(SOL)&&
+                [p.mintA?.address,p.mintB?.address].includes(mint));
+              if(!p)throw Error('POOL_ID_LOOKUP_INVALID_'+type);
+              console.log('DIRECT_POOL_READINESS_PASS '+JSON.stringify({type,id,program,mint}));
+            }
+            const mints=['EJxMqw87Kpzefwg2tscV4VcrMufp2ToztkJa2WSCpump',
+              'UZakUPaWN8WmyZMyatweVMhBmzSMkGBKRm6oRTTpump'];
+            for(const endpoint of ['https://api.dexscreener.com/token-profiles/latest/v1',
+              'https://api.dexscreener.com/token-boosts/latest/v1']){
+              try{const data=await j(endpoint);if(Array.isArray(data)){
+                for(const x of data)if(x.chainId==='solana'&&x.tokenAddress&&mints.length<30)mints.push(x.tokenAddress);
+              }}catch{}
+            }
+            const result=await j('https://api.dexscreener.com/latest/dex/tokens/'+[...new Set(mints)].slice(0,30).join(','));
+            const pairs=(result.pairs||[]).filter(p=>p.chainId==='solana'&&p.baseToken?.address&&
+              p.quoteToken?.address===SOL&&p.pairAddress).sort((a,b)=>(b.liquidity?.usd||0)-(a.liquidity?.usd||0));
+            for(const [name,dexes,expected] of [
+              ['Pump.fun',['pumpfun','pump-fun'],'bonding-curve'],
+              ['PumpSwap',['pump-amm','pumpswap'],'pump-amm']]){
+              let found;
+              let tried=0;
+              for(const p of pairs.filter(p=>dexes.includes(String(p.dexId||'').toLowerCase())).slice(0,15)){
+                tried++;
+                const info={mint:p.baseToken.address,pairAddress:p.pairAddress,dexId:p.dexId};
+                try{const check=await verifySolQuotedPumpMarket(conn,info.mint,info);
+                  if(check===expected){found=info;break;}}catch{}
+              }
+              if(!found)throw Error('PUMP_MARKET_NOT_FOUND_'+name+'_candidates_'+tried);
+              console.log('DIRECT_PUMP_MARKET_READINESS_PASS '+JSON.stringify({name,mint:found.mint,
+                pair:found.pairAddress,venue:expected,tried}));
+            }
+            console.log('FIVE_DIRECT_VENUES_DISCOVERABLE_NO_BROADCAST_PASS');
+          })().catch(e=>{console.error('READ_ONLY_DISCOVERY_FAILURE '+String(e.message).slice(0,200));process.exitCode=1});
+          NODE
