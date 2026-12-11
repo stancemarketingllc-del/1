@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   preflight:
-    if: ${{ inputs.approval == 'RUN_ONE_WALLET_CUSTODY_QA' && github.run_number == 1 && github.run_attempt == 1 }}
+    if: ${{ inputs.approval == 'RUN_ONE_WALLET_CUSTODY_QA' && github.run_number == 2 && github.run_attempt == 1 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -307,7 +307,7 @@ jobs:
           echo 'QA_HARNESS_SYNTAX_PASS_NO_BROADCAST'
   live-custody:
     needs: preflight
-    if: ${{ inputs.approval == 'RUN_ONE_WALLET_CUSTODY_QA' && github.run_number == 1 && github.run_attempt == 1 }}
+    if: ${{ inputs.approval == 'RUN_ONE_WALLET_CUSTODY_QA' && github.run_number == 2 && github.run_attempt == 1 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     environment:
@@ -318,7 +318,7 @@ jobs:
       JITO_ENABLED: 'false'
       CI: 'true'
       CUSTODY_QA_APPROVAL: ${{ inputs.approval }}
-      QA_CUSTODY_OUTPUT_DIR: ${{ runner.temp }}/one-wallet-qa-records
+      QA_CUSTODY_OUTPUT_DIR: ${{ github.workspace }}/one-wallet-qa-records
       TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
     steps:
       - uses: actions/checkout@v4
@@ -615,9 +615,9 @@ jobs:
         with:
           name: one-wallet-custody-qa-recovery-records
           path: |
-            ${{ runner.temp }}/one-wallet-qa-records/public-results.json
-            ${{ runner.temp }}/one-wallet-qa-records/sessions/*_session.json
-            ${{ runner.temp }}/one-wallet-qa-records/custody-journal/*.json
-            ${{ runner.temp }}/one-wallet-qa-records/trade-journal/*.json
+            ${{ github.workspace }}/one-wallet-qa-records/public-results.json
+            ${{ github.workspace }}/one-wallet-qa-records/sessions/*_session.json
+            ${{ github.workspace }}/one-wallet-qa-records/custody-journal/*.json
+            ${{ github.workspace }}/one-wallet-qa-records/trade-journal/*.json
           if-no-files-found: warn
           retention-days: 30
