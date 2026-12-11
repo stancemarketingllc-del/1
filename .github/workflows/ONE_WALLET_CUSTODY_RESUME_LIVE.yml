@@ -416,7 +416,7 @@ jobs:
       - name: Install exact bot dependencies
         working-directory: bot/src
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Resume funded QA wallet: REAL CPMM buy/sell then collect and sweep
+      - name: Resume funded QA wallet — REAL CPMM buy/sell then collect and sweep
         shell: bash
         env:
           QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
