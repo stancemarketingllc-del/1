@@ -1,0 +1,106 @@
+name: Full bot pipeline acceptance — simulated, no broadcast
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/full-bot-pipeline-acceptance-2026-12-11.yml]
+permissions:
+  contents: read
+jobs:
+  custody-and-recovery-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      CI: 'true'
+      RPC_URL: https://api.mainnet-beta.solana.com
+    steps:
+      - name: Checkout approved production bot source
+        uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 325bed4f2468cb74480ae64882cb045b6c3056b9
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install bot, dashboard, and regression dependencies
+        run: |
+          cd bot && npm ci --ignore-scripts --no-audit --no-fund
+          cd src && npm ci --ignore-scripts --no-audit --no-fund
+      - name: Compile backend and dashboard sources
+        run: |
+          cd bot/src && ./node_modules/.bin/tsc --noEmit
+          cd .. && ./node_modules/.bin/tsc --noEmit
+      - name: Test real custody logic with synthetic wallets and no RPC submissions
+        working-directory: bot
+        run: |
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --silent \
+            tests/unit/custody-collection-100wallet.test.ts \
+            tests/unit/custody-crash-boundaries.test.ts \
+            tests/unit/custody-lifecycle-safety.test.ts \
+            tests/unit/custody-rpc-stress.test.ts \
+            tests/unit/dashboard-custody-routes.test.ts \
+            tests/unit/distribution.test.ts \
+            tests/unit/jito-bundle.test.ts \
+            tests/unit/legacy-wallet-close-safety.test.ts \
+            tests/unit/multi-generation-custody.test.ts \
+            tests/unit/persistent-wallet-restart.test.ts \
+            tests/unit/recovery-pid-fence.test.ts \
+            tests/unit/recovery-session-loader.test.ts \
+            tests/unit/rotation-funding-lifecycle.test.ts \
+            tests/unit/session-events.test.ts \
+            tests/unit/session-file.test.ts \
+            tests/unit/session-identity.test.ts \
+            tests/unit/shutdown-lifecycle.test.ts \
+            tests/unit/startup-parent-fence.test.ts \
+            tests/unit/wallet-recovery.test.ts \
+            tests/unit/spot-route-discovery.test.ts \
+            tests/unit/trade-journal.test.ts \
+            tests/unit/raydium-sdk-token-refresh.test.ts \
+            tests/unit/qa-purchased-position.test.ts
+  full-cycle-dry-run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      CI: 'true'
+      RPC_URL: https://api.mainnet-beta.solana.com
+      SIM_INITIAL_SOL: '0.25'
+      SIM_TOKEN_PRICE_SOL: '0.000001'
+      N_WALLETS: '3'
+      TRADE_DURATION_MAKER_MS: '11000'
+      TRADE_DURATION_HOLDER_MS: '11000'
+      BUY_DURATION_MS: '1500'
+      SELL_DURATION_MS: '1500'
+      HOLDER_SELL_DURATION_MS: '1500'
+      LOOP_INTERVAL_MS: '300'
+      LAP_DURATION_JITTER_PERCENT: '0'
+      DUST_HOLDER_PERCENT: '0'
+    steps:
+      - name: Checkout exact same tested bot source
+        uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 325bed4f2468cb74480ae64882cb045b6c3056b9
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install locked bot dependencies
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Full real-code synthetic lifecycle (no wallet secrets, no broadcasts)
+        working-directory: bot/src
+        env:
+          SESSION_DIR: ${{ runner.temp }}/bot-sim-sessions
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = true
+          test "$JITO_ENABLED" = false
+          test -z "${QA_WALLET_BACKUP_JSON:-}"
+          test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
+          node -r ts-node/register/transpile-only test-e2e.ts
