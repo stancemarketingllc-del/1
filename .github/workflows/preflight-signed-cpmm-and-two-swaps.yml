@@ -1,0 +1,56 @@
+name: Signed CPMM pool builder and two independent Jito swap inputs — NO BROADCAST
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/preflight-signed-cpmm-and-two-swaps.yml'
+      - 'qa/preflight-signed-cpmm-and-two-independent-swaps.cjs'
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 6fefeb2f208e7b36b196e755831563692f03100f
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned bot dependencies
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: TypeScript and QA syntax checks for corrected launch builders
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check qa/preflight-signed-cpmm-and-two-independent-swaps.cjs
+          cd bot/src && ./node_modules/.bin/tsc --noEmit
+      - name: Build real SDK Raydium mainnet swap and pool transactions without any broadcast
+        shell: bash
+        env:
+          QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test "$DRY_RUN" = true
+          test "$JITO_ENABLED" = false
+          test -n "${QA_WALLET_BACKUP_JSON:-}"
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only \
+            qa/preflight-signed-cpmm-and-two-independent-swaps.cjs
