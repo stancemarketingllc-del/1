@@ -56,7 +56,7 @@ async function main(){
    const json=await response.json();
    if(json.name!==name||json.symbol!==symbol||typeof json.image!=='string')
      throw Error('PUBLIC_METADATA_CONTENT_MISMATCH');
-   const imgCid=json.image.match(/\\/ipfs\\/([a-zA-Z0-9]+)/)?.[1];
+   const imgCid=json.image.match(new RegExp('/ipfs/([a-zA-Z0-9]+)'))?.[1];
    if(!imgCid)throw Error('IMAGE_IS_NOT_PUBLIC_IPFS_CID');
    const imgEndpoint=gateway.includes('.ipfs.dweb.link')
       ?'https://'+imgCid+'.ipfs.dweb.link/'
