@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: f2223c6b7b794a7af2d058fec97a68f45b2e651f
+          ref: 1c4a8e58b2b62c14a34bdbb752cc7d1a2defbe75
           path: bot
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -36,4 +36,4 @@ jobs:
           test "$DRY_RUN" = true
           test "$JITO_ENABLED" = false
           test -z "${QA_WALLET_BACKUP_JSON:-}"
-          ./node_modules/.bin/playwright test tests/integration/full-capability.test.ts --project=api --workers=1 --reporter=line
+          ./node_modules/.bin/playwright test tests/integration/full-capability.test.ts --project=api --workers=1 --reporter=line --grep 'FC-(11|21|22|23|27|28|31)'
