@@ -21,7 +21,7 @@ jobs:
       - name: Fetch exact unreleased bot route-retry commit
         run: |
           git clone --depth 1 --branch fix/pump-trade-validation-2026-12-09 https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot.git target
-          test "$(git -C target rev-parse HEAD)" = "9eeb1e7e40c10edff5e4e1ca669385f851bf50d3"
+          test "$(git -C target rev-parse HEAD)" = "1cccf189f40d2dad0e422e751183def878e29ce0"
       - name: Install locked dependencies
         run: |
           cd target/src && npm ci --ignore-scripts --no-audit --no-fund
