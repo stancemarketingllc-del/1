@@ -1,0 +1,132 @@
+name: Live Pump.fun and PumpSwap route build proof (no broadcast)
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/pump-direct-mainnet-build-proof.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  pump:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      DRY_RUN: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 6f212453441278e807769b0abff14aa2d1ff2f44
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact locked Pump SDK and bot libraries
+        run: cd bot/src && npm ci --ignore-scripts --no-audit --no-fund
+      - name: Discover live SOL-quoted Pump bonding curves and PumpSwap AMMs; construct unsigned buy transactions
+        shell: bash
+        working-directory: bot/src
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          node -r ts-node/register/transpile-only <<'NODE'
+          const {Connection,PublicKey,VersionedTransaction}=require('@solana/web3.js');
+          const {verifySolQuotedPumpMarket}=require('./pumpMarketValidation');
+          const {buildDirectPumpCurveTransaction}=require('./pumpCurveDirect');
+          const {assertPumpPortalTradeIntent}=require('./pumpPortalSafety');
+          const {swapConfig}=require('./swapConfig');
+          const owner=new PublicKey('J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb');
+          const wsol='So11111111111111111111111111111111111111112';
+          const conn=new Connection(process.env.RPC_URL||'https://solana-rpc.publicnode.com',{commitment:'confirmed',disableRetryOnRateLimit:true});
+          const controller=()=>AbortSignal.timeout(15000);
+          const safe=(err)=>String(err&&err.message||err).replace(/https?:\/\/\S+/g,'[URL]').slice(0,160);
+          async function json(url){
+            const r=await fetch(url,{headers:{Accept:'application/json'},signal:controller()});
+            if(!r.ok)throw Error('MARKET_DISCOVERY_HTTP_'+r.status);
+            return r.json();
+          }
+          (async()=>{
+            if(!process.env.RPC_URL)throw Error('CONFIGURED_MAINNET_RPC_REQUIRED');
+            const base=['9BB6NFEcjBCtnNLFko2FqVQBq8HHM13kCyYcdQbgpump'];
+            for(const endpoint of ['https://api.dexscreener.com/token-profiles/latest/v1',
+              'https://api.dexscreener.com/token-boosts/latest/v1']){
+              try{
+                const list=await json(endpoint);
+                if(Array.isArray(list))for(const item of list){
+                  if(item.chainId==='solana'&&item.tokenAddress&&base.length<36)
+                    base.push(item.tokenAddress);
+                }
+              }catch(e){console.log('PUMP_MARKET_DISCOVERY_WARNING '+safe(e));}
+            }
+            const mints=[...new Set(base)].slice(0,30);
+            const response=await json('https://api.dexscreener.com/latest/dex/tokens/'+mints.join(','));
+            const pairs=(Array.isArray(response?.pairs)?response.pairs:[]).filter(p=>
+              p.chainId==='solana'&&p.baseToken?.address&&
+              p.quoteToken?.address===wsol&&
+              ['pumpfun','pump-fun','pump-amm','pumpswap'].includes(String(p.dexId||'').toLowerCase())
+            ).sort((a,b)=>(b.liquidity?.usd||0)-(a.liquidity?.usd||0));
+            const grouped={
+              'bonding-curve':pairs.filter(p=>['pumpfun','pump-fun'].includes(String(p.dexId).toLowerCase())).slice(0,12),
+              'pump-amm':pairs.filter(p=>['pump-amm','pumpswap'].includes(String(p.dexId).toLowerCase())).slice(0,12)
+            };
+            console.log('PUMP_MARKET_CANDIDATE_SUMMARY '+JSON.stringify({
+              sampledMints:mints.length,matches:pairs.length,
+              curveCandidates:grouped['bonding-curve'].length,
+              ammCandidates:grouped['pump-amm'].length}));
+            const results={};
+            for(const venue of ['bonding-curve','pump-amm']){
+              let succeeded=false;let tried=0;let latest='';
+              for(const p of grouped[venue]){
+                tried++;
+                const mint=p.baseToken.address;
+                const info={dexId:p.dexId,pairAddress:p.pairAddress,mint};
+                try{
+                  const actual=await verifySolQuotedPumpMarket(conn,mint,info);
+                  if(actual!==venue)throw Error('MISMATCHED_ONCHAIN_PUMP_VENUE');
+                  let tx;
+                  if(venue==='bonding-curve'){
+                    tx=await buildDirectPumpCurveTransaction(conn,{
+                      direction:'buy',amount:0.001,mint,user:owner,
+                      slippageFraction:.02,priorityFeeSol:.00005,
+                    });
+                  }else{
+                    const resp=await fetch(swapConfig.PUMPPORTAL_URL,{
+                      method:'POST',signal:AbortSignal.timeout(16000),
+                      headers:{'Content-Type':'application/json'},
+                      body:JSON.stringify({
+                        publicKey:owner.toBase58(),action:'buy',mint,amount:'0.001',
+                        denominatedInSol:'true',slippage:2,priorityFee:.00005,
+                        pool:'pump-amm',
+                      }),
+                    });
+                    if(!resp.ok)throw Error('PUMPPORTAL_BUILDER_HTTP_'+resp.status);
+                    tx=VersionedTransaction.deserialize(Buffer.from(await resp.arrayBuffer()));
+                    await assertPumpPortalTradeIntent(tx,conn,{
+                      venue:'pump-amm',direction:'buy',mint,
+                      pairAddress:p.pairAddress,signer:owner,
+                      buySol:.001,slippageFraction:.02,priorityFeeSol:.00005,
+                    });
+                  }
+                  if(!(tx instanceof VersionedTransaction)||tx.message.staticAccountKeys[0]?.toBase58()!==owner.toBase58())
+                    throw Error('PUMP_BAD_TRANSACTION_OR_PAYER');
+                  if(tx.serialize().length>1232)throw Error('PUMP_TX_TOO_LARGE');
+                  console.log('DIRECT_PUMP_MAINNET_BUILDER_PASS='+JSON.stringify({
+                    venue,mint,pool:p.pairAddress,bytes:tx.serialize().length,
+                    instructions:tx.message.compiledInstructions.length,
+                    source:venue==='pump-amm'?'PumpPortal-local':'official-Pump-SDK',
+                    signed:false,broadcast:false,spentSOL:0,
+                  }));
+                  succeeded=true;break;
+                }catch(e){latest=safe(e);console.log('PUMP_CANDIDATE_REJECTED '+JSON.stringify({venue,mint,reason:latest}));}
+              }
+              results[venue]={tried,passed:succeeded,lastError:succeeded?null:latest};
+            }
+            console.log('DIRECT_PUMP_MARKET_PROOF_SUMMARY='+JSON.stringify(results));
+            if(!results['bonding-curve'].passed||!results['pump-amm'].passed)
+              throw Error('DIRECT_PUMP_LIVE_BUILDER_PROOF_INCOMPLETE');
+          })().catch(e=>{console.error('DIRECT_PUMP_PROOF_FAILURE '+safe(e));process.exitCode=2;});
+          NODE
