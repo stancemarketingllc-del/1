@@ -50,6 +50,21 @@ jobs:
             const genesis=await conn.getGenesisHash();
             if(genesis!=='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d')throw Error('MAINNET_GENESIS_MISMATCH');
             console.log('OFFICIAL_MAINNET_GENESIS_PASS '+genesis);
+            const WALLET='J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb';
+            const owner=new PublicKey(WALLET);
+            const expectedPrior='5fUGBqiZyv89hVrrwkLqsgpV4FZip9oq2MpTdQt87FvfdHfZDyPzKkrJXLn5n72wRbm1wBd9LLvTuctwvx2PFqXD';
+            const history=await conn.getSignaturesForAddress(owner,{limit:1},'finalized');
+            const balance=await conn.getBalance(owner,'finalized');
+            if(history.length!==1||history[0].signature!==expectedPrior||history[0].err)
+              throw Error('TEST_WALLET_HISTORY_MISMATCH_TO_VERIFIED_JUPITER_SELL');
+            if(balance<30000000)throw Error('TEST_WALLET_RESERVE_TOO_LOW');
+            console.log('FUNDED_WALLET_READ_ONLY_BASELINE_PASS '+JSON.stringify({wallet:WALLET,sol:balance/1e9,latestSignature:history[0].signature}));
+            for(const mint of [RAY,BONK]){
+              const holdings=await conn.getParsedTokenAccountsByOwner(owner,{mint:new PublicKey(mint)},'finalized');
+              const total=holdings.value.reduce((sum,x)=>sum+BigInt(x.account.data.parsed.info.tokenAmount.amount),0n);
+              if(total!==0n)throw Error('PREEXISTING_TARGET_TOKEN_'+mint);
+              console.log('TARGET_TOKEN_BALANCE_ZERO '+mint);
+            }
             const sdk=await Raydium.load({owner:Keypair.generate(),connection:conn,
               cluster:'mainnet',disableFeatureCheck:true,disableLoadToken:true,blockhashCommitment:'confirmed'});
             for(const [type,mint,id,program] of cfg){
