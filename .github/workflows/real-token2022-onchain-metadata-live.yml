@@ -1,0 +1,147 @@
+name: REAL Token-2022 on-mint metadata and authority — MANUAL
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/real-token2022-onchain-metadata-live.yml'
+      - 'qa/token2022-onchain-metadata-live.cjs'
+      - 'qa/fixtures/token2022-metadata.json'
+      - 'qa/fixtures/token2022-metadata.svg'
+  workflow_dispatch:
+    inputs:
+      approval:
+        description: 'REAL SOL: create one Token-2022 metadata-pointer mint, update name, permanently revoke metadata update authority. Rent and network fees spent, no liquidity pool or trades.'
+        required: true
+        type: choice
+        options:
+          - NOT_AUTHORIZED
+          - AUTHORIZE_REAL_TOKEN2022_METADATA_MAINNET
+        default: NOT_AUTHORIZED
+permissions:
+  contents: read
+concurrency:
+  group: token2022-onmint-metadata-qa-20261211-v1
+  cancel-in-progress: false
+jobs:
+  signed-no-broadcast:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 13
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
+      METADATA_QA_OUTPUT: ${{ github.workspace }}/metadata-qa-preflight
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 144c1d43681872c8efabafa7a0c3d0d6f41ebdef
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact source lockfile dependencies
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Check metadata QA syntax, SDK exports, and full bot TypeScript
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check qa/token2022-onchain-metadata-live.cjs
+          (cd bot/src && ./node_modules/.bin/tsc --noEmit)
+          node - <<'NODE'
+          const req=require('module').createRequire(require('path').resolve('bot/src/package.json'));
+          const meta=req('@solana/spl-token-metadata');
+          const token=req('@solana/spl-token');
+          for(const name of ['pack','createInitializeInstruction','createUpdateFieldInstruction','createUpdateAuthorityInstruction'])
+            if(typeof meta[name]!=='function')throw Error('TOKEN_METADATA_SDK_MISSING_'+name);
+          for(const name of ['getMintLen','getMetadataPointerState','getTokenMetadata','createInitializeMetadataPointerInstruction'])
+            if(typeof token[name]!=='function')throw Error('TOKEN2022_SDK_MISSING_'+name);
+          console.log('METADATA_SDK_AND_TYPESCRIPT_CHECK_PASS');
+          NODE
+      - name: Read mainnet, check real wallet and metadata JSON, simulate signed mint tx without broadcasting
+        shell: bash
+        env:
+          QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test "$DRY_RUN" = true
+          test "$JITO_ENABLED" = false
+          test -n "$QA_WALLET_BACKUP_JSON"
+          mkdir -p "$METADATA_QA_OUTPUT"
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only qa/token2022-onchain-metadata-live.cjs --preflight
+      - name: Upload non-secret signed no-send results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: token2022-onchain-metadata-preflight
+          path: ${{ github.workspace }}/metadata-qa-preflight/public-results.json
+          if-no-files-found: warn
+          retention-days: 10
+  live-mainnet-three-stages:
+    needs: signed-no-broadcast
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.approval == 'AUTHORIZE_REAL_TOKEN2022_METADATA_MAINNET' && github.run_attempt == 1 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      CI: 'true'
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'false'
+      METADATA_LIVE_APPROVAL: ${{ inputs.approval }}
+      TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
+      METADATA_QA_OUTPUT: ${{ github.workspace }}/metadata-qa-mainnet
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 144c1d43681872c8efabafa7a0c3d0d6f41ebdef
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact pinned dependencies
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Perform exactly three REAL mainnet metadata transactions with finalized receipts
+        shell: bash
+        env:
+          QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$METADATA_LIVE_APPROVAL" = AUTHORIZE_REAL_TOKEN2022_METADATA_MAINNET
+          test "$DRY_RUN" = false
+          test "$JITO_ENABLED" = false
+          test -n "$QA_WALLET_BACKUP_JSON"
+          mkdir -p "$METADATA_QA_OUTPUT"
+          node --check qa/token2022-onchain-metadata-live.cjs
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only qa/token2022-onchain-metadata-live.cjs --live
+      - name: Archive finalized signatures and custody journal (including failed or uncertain receipts)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: token2022-mainnet-metadata-finalized-transactions
+          path: |
+            ${{ github.workspace }}/metadata-qa-mainnet/public-results.json
+            ${{ github.workspace }}/metadata-qa-mainnet/custody-journal/*.json
+          if-no-files-found: warn
+          retention-days: 30
