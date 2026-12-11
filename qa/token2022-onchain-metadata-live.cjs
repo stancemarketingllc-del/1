@@ -9,7 +9,7 @@
 const fs=require('fs'),path=require('path'),crypto=require('crypto');
 const {createRequire}=require('module');
 const req=createRequire(path.resolve('bot/src/package.json'));
-const {Connection,Keypair,SystemProgram,Transaction}=req('@solana/web3.js');
+const {Connection,Keypair,SystemProgram,Transaction,TransactionMessage,VersionedTransaction}=req('@solana/web3.js');
 const {
  TOKEN_2022_PROGRAM_ID,ExtensionType,getMintLen,LENGTH_SIZE,TYPE_SIZE,
  createInitializeMetadataPointerInstruction,createInitializeMintInstruction,
@@ -153,11 +153,16 @@ async function main(){
   }
   if(!live){
    const {blockhash}=await conn.getLatestBlockhash('confirmed');
-   tx.recentBlockhash=blockhash;tx.feePayer=owner.publicKey;tx.sign(owner,...extras);
-   if(tx.serialize().length>1232)throw Error('METADATA_TX_EXCEEDS_PACKET_SIZE');
-   const sim=await conn.simulateTransaction(tx,{sigVerify:true,replaceRecentBlockhash:false,commitment:'confirmed'});
+   const message=new TransactionMessage({
+     payerKey:owner.publicKey,recentBlockhash:blockhash,instructions:tx.instructions
+   }).compileToV0Message();
+   const signed=new VersionedTransaction(message);
+   signed.sign([owner,...extras]);
+   const serializedBytes=signed.serialize().length;
+   if(serializedBytes>1232)throw Error('METADATA_TX_EXCEEDS_PACKET_SIZE');
+   const sim=await conn.simulateTransaction(signed,{sigVerify:true,replaceRecentBlockhash:false,commitment:'confirmed'});
    if(sim.value.err)throw Error('SIGNED_MAINNET_METADATA_SIMULATION_FAILED_'+JSON.stringify(sim.value.err)+'_'+String((sim.value.logs||[]).slice(-4)));
-   record('SIGNED_MAINNET_CREATE_SIMULATION_PASS',{unitsConsumed:sim.value.unitsConsumed,serializedBytes:tx.serialize().length,notBroadcast:true});
+   record('SIGNED_MAINNET_CREATE_SIMULATION_PASS',{unitsConsumed:sim.value.unitsConsumed,serializedBytes,notBroadcast:true});
    continue;
   }
   process.env.BOT_SESSION_ID=SESSION;
