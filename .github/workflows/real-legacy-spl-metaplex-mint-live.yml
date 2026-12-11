@@ -1,0 +1,135 @@
+name: REAL classic SPL + Metaplex metadata mint — MANUAL ONE-TIME
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/real-legacy-spl-metaplex-mint-live.yml'
+      - 'qa/real-spl-metaplex-metadata-live.cjs'
+  workflow_dispatch:
+    inputs:
+      approval:
+        description: 'Spend real QA SOL once to create 1 classic SPL token with Metaplex metadata; no pool, no Jito, no trades. Simulated spending capped at 0.03 SOL.'
+        required: true
+        type: choice
+        options:
+          - NOT_AUTHORIZED
+          - AUTHORIZE_REAL_LEGACY_SPL_METADATA_MINT
+        default: NOT_AUTHORIZED
+permissions:
+  contents: read
+concurrency:
+  group: one-time-legacy-spl-metaplex-mainnet-mint-v1
+  cancel-in-progress: false
+jobs:
+  funded-signed-no-send:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      SPL_METADATA_LIVE_QA_OUT: ${{ github.workspace }}/metaplex-preflight
+      TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 6f5e198a7582e49b9683a4d8c32a0090c68bb2ec
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned Solana dependencies
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Validate syntax and source
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check qa/real-spl-metaplex-metadata-live.cjs
+          (cd bot/src && ./node_modules/.bin/tsc --noEmit)
+      - name: Funded owner one-time Metaplex signed simulation, no broadcast
+        shell: bash
+        env:
+          QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test "$DRY_RUN" = true
+          test "$JITO_ENABLED" = false
+          test -n "$QA_WALLET_BACKUP_JSON"
+          mkdir -p "$SPL_METADATA_LIVE_QA_OUT"
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only qa/real-spl-metaplex-metadata-live.cjs --preflight
+      - name: Upload only public preflight result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: legacy-spl-metaplex-mainnet-signed-no-send
+          path: ${{ github.workspace }}/metaplex-preflight/results.json
+          if-no-files-found: warn
+          retention-days: 10
+  one-live-mainnet-mint:
+    needs: funded-signed-no-send
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.approval == 'AUTHORIZE_REAL_LEGACY_SPL_METADATA_MINT' && github.run_attempt == 1 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      CI: 'true'
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'false'
+      SPL_METADATA_LIVE_APPROVAL: ${{ inputs.approval }}
+      SPL_METADATA_LIVE_QA_OUT: ${{ github.workspace }}/metaplex-mainnet
+      TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 6f5e198a7582e49b9683a4d8c32a0090c68bb2ec
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned Solana dependencies
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: One manually authorized mainnet SPL metadata mint and account verification
+        shell: bash
+        env:
+          QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$SPL_METADATA_LIVE_APPROVAL" = AUTHORIZE_REAL_LEGACY_SPL_METADATA_MINT
+          test "$DRY_RUN" = false
+          test "$JITO_ENABLED" = false
+          test -n "$QA_WALLET_BACKUP_JSON"
+          mkdir -p "$SPL_METADATA_LIVE_QA_OUT"
+          node --check qa/real-spl-metaplex-metadata-live.cjs
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only qa/real-spl-metaplex-metadata-live.cjs --live
+      - name: Archive public signature and custody journal even on uncertain outcome
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: legacy-spl-metaplex-mainnet-receipts
+          path: |
+            ${{ github.workspace }}/metaplex-mainnet/results.json
+            ${{ github.workspace }}/metaplex-mainnet/custody-journal/*.json
+          if-no-files-found: warn
+          retention-days: 30
