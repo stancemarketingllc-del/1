@@ -1,0 +1,65 @@
+name: Raydium SPL Metaplex metadata atomic mint — zero spend acceptance
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/raydium-spl-metaplex-zero-spend-acceptance.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify-metadata-mint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 17
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      PINATA_JWT: ''
+      RPC_URL: 'https://api.mainnet-beta.solana.com'
+      SESSION_DIR: '/tmp/metaplex-spl-mint-sessions'
+      SESSION_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000001'
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: b2c020ba7a0615a684269bbd37b9b04983ed324d
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install locked frontend and trading dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd bot
+          npm ci --ignore-scripts --no-audit --no-fund
+          cd src
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Typecheck dashboard, API and SPL/Metaplex builder
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd bot
+          ./node_modules/.bin/tsc --noEmit
+          cd src
+          ./node_modules/.bin/tsc --noEmit
+      - name: Unit test atomic signed transaction and Metaplex data encoding
+        working-directory: bot
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/jest --config jest.config.js --runInBand \
+            tests/unit/metaplex-atomic-spl-mint.test.ts \
+            tests/unit/dashboard-launch-request-safety.test.ts \
+            tests/unit/pump-metadata-pinata.test.ts
+      - name: API integration — fail before fee and mint if metadata unavailable
+        working-directory: bot
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/playwright test tests/integration/spl-metadata-preflight.test.ts \
+            --project=api --reporter=line
+      - name: Evidence
+        run: echo 'ATOMIC_CLASSIC_SPL_METAPLEX_METADATA_ACCEPTANCE_PASS_NO_BROADCAST'
