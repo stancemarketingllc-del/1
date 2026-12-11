@@ -1,6 +1,10 @@
 name: One-wallet LIVE custody end-to-end acceptance
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/ONE_WALLET_CUSTODY_LIVE.yml'
   workflow_dispatch:
     inputs:
       approval:
@@ -21,11 +25,12 @@ concurrency:
 
 jobs:
   preflight:
-    if: ${{ github.event_name == 'workflow_dispatch' && github.run_number == 3 && github.run_attempt == 1 }}
+    if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.run_attempt == 1) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
       - name: Validate explicit live-trading authorization
+        if: ${{ github.event_name == 'workflow_dispatch' }}
         env:
           LIVE_APPROVAL: ${{ inputs.approval }}
         run: |
@@ -320,7 +325,7 @@ jobs:
           echo 'QA_HARNESS_SYNTAX_PASS_NO_BROADCAST'
   live-custody:
     needs: preflight
-    if: ${{ inputs.approval == 'RUN_ONE_WALLET_CUSTODY_QA' && github.run_number == 3 && github.run_attempt == 1 }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.approval == 'RUN_ONE_WALLET_CUSTODY_QA' && github.run_attempt == 1 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     environment:
