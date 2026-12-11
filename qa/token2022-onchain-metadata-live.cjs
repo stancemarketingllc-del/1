@@ -120,6 +120,7 @@ async function main(){
   mint:report.mint,balanceLamports:balance,rentLamports:rent,
   metadataSpaceBytes:rentSpace,noBroadcast:!live,
  });
+ record('BUILD_CREATE_METADATA_INSTRUCTION_START');
  const create=new Transaction().add(
   SystemProgram.createAccount({fromPubkey:owner.publicKey,newAccountPubkey:mint.publicKey,
     lamports:rent,space:mintSpace,programId:TOKEN_2022_PROGRAM_ID}),
@@ -129,12 +130,17 @@ async function main(){
     updateAuthority:owner.publicKey,mint:mint.publicKey,mintAuthority:owner.publicKey,
     name:INITIAL_NAME,symbol:SYMBOL,uri:URI}),
  );
+ record('BUILD_CREATE_METADATA_INSTRUCTION_PASS');
+ record('BUILD_UPDATE_NAME_INSTRUCTION_START');
  const update=new Transaction().add(createUpdateFieldInstruction({
   programId:TOKEN_2022_PROGRAM_ID,metadata:mint.publicKey,
   updateAuthority:owner.publicKey,field:'name',value:FINAL_NAME}));
+ record('BUILD_UPDATE_NAME_INSTRUCTION_PASS');
+ record('BUILD_REVOKE_METADATA_INSTRUCTION_START');
  const revoke=new Transaction().add(createUpdateAuthorityInstruction({
   programId:TOKEN_2022_PROGRAM_ID,metadata:mint.publicKey,
   oldAuthority:owner.publicKey,newAuthority:null}));
+ record('BUILD_REVOKE_METADATA_INSTRUCTION_PASS');
  for(const [name,tx,extras] of [
   ['CREATE_ONCHAIN_METADATA',create,[mint]],
   ['UPDATE_METADATA_NAME',update,[]],
