@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   live-five-venue-qa:
-    if: ${{ inputs.approval == 'BUY_SELL_FIVE_DIRECT_VENUES' && github.run_number == 1 && github.run_attempt == 1 }}
+    if: ${{ inputs.approval == 'BUY_SELL_FIVE_DIRECT_VENUES' && github.run_number == 2 && github.run_attempt == 1 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     environment:
@@ -294,4 +294,4 @@ jobs:
             process.exitCode = 2;
           });
           DIRECT_DEX_SCRIPT
-          node qaFiveVenueLive.cjs --broadcast
+          node -r ts-node/register/transpile-only qaFiveVenueLive.cjs --broadcast
