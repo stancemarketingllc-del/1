@@ -1,0 +1,47 @@
+name: HIM actual website screenshot review
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/him-actual-card-review.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  screenshots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      HIM_RESULT_DESIGN_PREVIEW: 'true'
+      HIM_RELEASE_AUTHORIZED: 'false'
+      HIM_ORDER_SUBMISSION_ENABLED: 'false'
+    steps:
+      - name: Checkout exact HIM candidate, read only
+        uses: actions/checkout@v4
+        with:
+          repository: gamblerspassion/home-internet-match
+          ref: 393bd39f318208f9a82b32301724db01654185aa
+          persist-credentials: false
+      - name: Verify candidate
+        run: test "$(git rev-parse HEAD)" = 393bd39f318208f9a82b32301724db01654185aa
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Verify FIN commercial parity
+        run: node qa/him-fin-commercial-parity.mjs
+      - run: npm run prebuild
+      - run: npm install --no-save --package-lock=false --no-audit --no-fund playwright
+      - run: npx playwright install --with-deps chromium
+      - name: Capture actual website, no deployment
+        run: |
+          mkdir -p evidence/card-review
+          ./node_modules/.bin/astro dev --host 127.0.0.1 --port 4173 > evidence/card-review/server.log 2>&1 &
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:4173/ >/dev/null && break; sleep 2; done
+          node qa/him-card-screenshot-review.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: him-actual-card-screenshots
+          path: evidence/card-review/
+          retention-days: 7
