@@ -1,0 +1,134 @@
+name: Jito mainnet bundle acceptance — signed preflight then manual LIVE
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/jito-mainnet-bundle-live-acceptance.yml'
+      - 'qa/jito-mainnet-transport-qa.cjs'
+  workflow_dispatch:
+    inputs:
+      approval:
+        description: 'One REAL Jito bundle only (self-transfer + Jito tip, no market trade), estimated 0.00002 SOL'
+        required: true
+        type: choice
+        options:
+          - NOT_AUTHORIZED
+          - AUTHORIZE_JITO_MAINNET_BUNDLE
+        default: NOT_AUTHORIZED
+permissions:
+  contents: read
+concurrency:
+  group: jito-two-transaction-mainnet-qa-20261211
+  cancel-in-progress: false
+jobs:
+  signed-preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      JITO_BLOCK_ENGINE_URL: https://ny.mainnet.block-engine.jito.wtf
+      JITO_QA_OUTPUT_DIR: ${{ github.workspace }}/jito-qa-signed-preflight
+      TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 1972f990f99ae46ac7bfa3540f26f28908c2004c
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install bot dependencies from its lockfile
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Check JavaScript and current bot TypeScript
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check qa/jito-mainnet-transport-qa.cjs
+          cd bot/src
+          ./node_modules/.bin/tsc --noEmit
+      - name: Validate owner balance, Jito tip accounts and signed mainnet simulation, NO SEND
+        env:
+          QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test -n "${QA_WALLET_BACKUP_JSON:-}" || { echo 'Protected QA owner key unavailable'; exit 3; }
+          mkdir -p "$JITO_QA_OUTPUT_DIR"
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only \
+            qa/jito-mainnet-transport-qa.cjs --preflight
+      - name: Retain non-secret dry-run results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jito-signed-preflight-report
+          path: ${{ github.workspace }}/jito-qa-signed-preflight/public-result.json
+          if-no-files-found: warn
+          retention-days: 10
+  one-jito-mainnet-bundle:
+    needs: signed-preflight
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.approval == 'AUTHORIZE_JITO_MAINNET_BUNDLE' && github.run_attempt == 1 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'true'
+      JITO_BLOCK_ENGINE_URL: https://ny.mainnet.block-engine.jito.wtf
+      JITO_LIVE_APPROVAL: ${{ inputs.approval }}
+      JITO_QA_OUTPUT_DIR: ${{ github.workspace }}/jito-qa-live-records
+      TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 1972f990f99ae46ac7bfa3540f26f28908c2004c
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install production Jito client dependencies
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Execute ONE approved Jito mainnet bundle and verify signed receipts
+        env:
+          QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$JITO_LIVE_APPROVAL" = AUTHORIZE_JITO_MAINNET_BUNDLE
+          test -n "${QA_WALLET_BACKUP_JSON:-}" || { echo 'Protected QA owner key unavailable'; exit 3; }
+          mkdir -p "$JITO_QA_OUTPUT_DIR"
+          node --check qa/jito-mainnet-transport-qa.cjs
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only \
+            qa/jito-mainnet-transport-qa.cjs --live
+      - name: Retain public bundle ID, signatures, states and slot even on failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jito-mainnet-bundle-public-receipts
+          path: |
+            ${{ github.workspace }}/jito-qa-live-records/public-result.json
+            ${{ github.workspace }}/jito-qa-live-records/trade-journal/*.json
+          if-no-files-found: warn
+          retention-days: 30
