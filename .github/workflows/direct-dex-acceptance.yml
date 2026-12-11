@@ -50,6 +50,44 @@ jobs:
             tests/unit/pump-portal-safety.test.ts \
             tests/unit/spot-route-discovery.test.ts \
             tests/unit/trade-journal.test.ts
+      - name: Check actual production pool discovery handles live Raydium CPMM and AMM v4
+        working-directory: bot/src
+        shell: bash
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          node -r ts-node/register/transpile-only <<'NODE'
+          const {Connection,Keypair}=require('@solana/web3.js');
+          const {Raydium,PoolFetchType}=require('@raydium-io/raydium-sdk-v2');
+          const {getPoolInfoForToken,selectSolQuotedRaydiumPool}=require('./pool-keys');
+          const {swapConfig}=require('./swapConfig');
+          (async()=>{
+            const RAY='4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R';
+            const WSOL='So11111111111111111111111111111111111111112';
+            const conn=new Connection(process.env.RPC_URL,{commitment:'confirmed',disableRetryOnRateLimit:true});
+            const raydium=await Raydium.load({owner:Keypair.generate(),connection:conn,
+              cluster:'mainnet',disableFeatureCheck:true,disableLoadToken:true});
+            const pools=(await raydium.api.fetchPoolByMints({mint1:WSOL,mint2:RAY,type:PoolFetchType.All})).data;
+            const cpmm=pools.find(p=>p.programId===swapConfig.RAYDIUM_CPMM);
+            const amm=pools.find(p=>p.programId===swapConfig.RAYDIUM_AMM_V4);
+            if(!cpmm||!amm)throw Error('RAYDIUM_LIVE_AMM_CPMM_MISSING');
+            for(const [type,market] of [['CPMM',cpmm],['AMM',amm]]){
+              const selected=selectSolQuotedRaydiumPool([market],RAY);
+              if(!selected||selected.poolType!==type)throw Error('RAYDIUM_LIVE_SELECTOR_WRONG_'+type);
+              console.log('RAYDIUM_PRODUCTION_SELECTOR_PASS='+JSON.stringify({
+                type: selected.poolType,poolId:selected.poolId,
+                apiType:market.type,programId:market.programId
+              }));
+            }
+            const discovered=await getPoolInfoForToken(RAY);
+            if(!discovered||!['AMM','CLMM','CPMM'].includes(discovered.poolType)||
+               discovered.poolInfo?.programId!==swapConfig['RAYDIUM_'+
+                 (discovered.poolType==='AMM'?'AMM_V4':discovered.poolType)])
+              throw Error('RAYDIUM_PRODUCTION_DISCOVERY_FAILED');
+            console.log('RAYDIUM_PRODUCTION_DISCOVERY_PASS='+JSON.stringify({
+              type:discovered.poolType,poolId:discovered.poolId}));
+          })().catch(e=>{console.error('RAYDIUM_PRODUCTION_DISCOVERY_CHECK_FAIL '+String(e.message).slice(0,180));process.exitCode=1});
+          NODE
       - name: Live mainnet Raydium CLMM quote and signed transaction builder (NEVER submit)
         working-directory: bot/src
         timeout-minutes: 3
