@@ -1,0 +1,95 @@
+name: Jupiter sell readiness — exact purchased tokens (no broadcast)
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/jupiter-sell-readiness.yml]
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      JUPITER_API_KEY: ${{ secrets.JUPITER_API_KEY }}
+      DRY_RUN: 'true'
+      JUPITER_SPOT_EXECUTION_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 6f212453441278e807769b0abff14aa2d1ff2f44
+          path: target
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install locked transaction dependencies
+        run: cd target/src && npm ci --ignore-scripts --no-audit --no-fund
+      - name: Prove owned Token-2022 balance and simulate exact Jupiter sell
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd target/src
+          node -r ts-node/register/transpile-only <<'NODE'
+          const {Connection,PublicKey}=require('@solana/web3.js');
+          const {TOKEN_2022_PROGRAM_ID,getAssociatedTokenAddressSync,unpackAccount}=require('@solana/spl-token');
+          const {prepareStandaloneJupiterOrder}=require('./jupiterOrder');
+          const {reviewStandaloneJupiterInstructions}=require('./jupiterInstructionPolicy');
+          const {simulateStandaloneJupiterOrder}=require('./jupiterOrderSimulation');
+          const owner='J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb';
+          const mint='J8xJDFv4WL4JaFqWqiEwmE5NY44mYcCH7ZxjxmeJJXbU';
+          const sol='So11111111111111111111111111111111111111112';
+          const buy='RbXzbZkJUSVbcHxLi7xCffvY4UYwqyhRyxGAihXNHyVgAyJjXRnYdGNbmVpxKbGU59QA72rnRGNz6paobVr2YLd';
+          const exact=991880119n;
+          async function main(){
+            const signer=new PublicKey(owner),token=new PublicKey(mint);
+            const conn=new Connection(process.env.RPC_URL||'https://solana-rpc.publicnode.com',
+              {commitment:'confirmed',disableRetryOnRateLimit:true});
+            const [lamports,history,receipt]=await Promise.all([
+              conn.getBalance(signer,'finalized'),
+              conn.getSignaturesForAddress(signer,{limit:1},'finalized'),
+              conn.getTransaction(buy,{commitment:'finalized',maxSupportedTransactionVersion:0}),
+            ]);
+            if(history[0]?.signature!==buy||history[0]?.err)
+              throw Error('SELL_READINESS_WALLET_ACTIVITY_CHANGED');
+            if(!receipt||receipt.meta?.err||receipt.transaction.signatures[0]!==buy)
+              throw Error('SELL_READINESS_BUY_RECEIPT_UNVERIFIABLE');
+            const ata=getAssociatedTokenAddressSync(token,signer,false,TOKEN_2022_PROGRAM_ID);
+            const info=await conn.getAccountInfo(ata,'finalized');
+            if(!info||!info.owner.equals(TOKEN_2022_PROGRAM_ID))
+              throw Error('SELL_READINESS_TOKEN_ACCOUNT_MISSING');
+            const decoded=unpackAccount(ata,info,TOKEN_2022_PROGRAM_ID);
+            if(!decoded.owner.equals(signer)||!decoded.mint.equals(token)||decoded.amount!==exact)
+              throw Error('SELL_READINESS_TOKEN_BALANCE_MISMATCH');
+            console.log('SELL_PREFLIGHT_ACCOUNT='+JSON.stringify({
+              wallet:owner,sol:lamports/1e9,tokenMint:mint,
+              tokenAtomicUnits:decoded.amount.toString(),buy,
+              originalWalletOwned:true}));
+            const order=await prepareStandaloneJupiterOrder({
+              inputMint:mint,outputMint:sol,taker:owner,
+              inputAmountBaseUnits:exact.toString(),
+              maxInputAmountBaseUnits:exact.toString(),
+              slippageBps:50,maxFeeBps:200,
+              excludeRouters:'jupiterz,dflow,okx',
+              priorityFeeLamports:50000,broadcastFeeType:'maxCap',
+            });
+            const check=await reviewStandaloneJupiterInstructions(order,conn);
+            const sim=await simulateStandaloneJupiterOrder(order,conn);
+            const gross=BigInt(order.expectedOutputAmountBaseUnits);
+            if(sim.status!=='simulated-success'||gross<=150000n||gross>10000000n||
+              check.systemTransferLamports!=='0')
+              throw Error('SELL_READINESS_QUOTE_POLICY_OR_SIMULATION_FAIL');
+            console.log('SELL_PREFLIGHT_JUPITER='+JSON.stringify({
+              router:order.router,
+              expectedGrossSolLamports:gross.toString(),
+              maxPriorityFeeLamports:check.maxPriorityFeeLamports,
+              instructionCount:check.instructionCount,
+              simulationSlot:sim.slot,unitsConsumed:sim.unitsConsumed,
+              successfulSimulation:true,signed:false,broadcast:false}));
+          }
+          main().catch(e=>{console.error('SELL_PREFLIGHT_FAILED '+String(e.message).slice(0,130));
+            process.exitCode=1;});
+          NODE
