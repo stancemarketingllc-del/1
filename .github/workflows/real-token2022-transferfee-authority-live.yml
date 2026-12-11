@@ -1,0 +1,135 @@
+name: REAL Token-2022 transfer fees, freeze thaw, revoke, burn and cleanup — MANUAL
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/real-token2022-transferfee-authority-live.yml'
+      - 'qa/real-token2022-transferfee-authority-live.cjs'
+  workflow_dispatch:
+    inputs:
+      approval:
+        description: 'One REAL Token-2022 mint: fee-charging transfer between OWNED ATAs, fee recovery, freeze/thaw, irreversible 4-authority revocation, burns and rent reclaim. NO POOL.'
+        required: true
+        type: choice
+        options:
+          - NOT_AUTHORIZED
+          - AUTHORIZE_REAL_TOKEN2022_TRANSFER_FEE_AND_AUTHORITIES
+        default: NOT_AUTHORIZED
+permissions:
+  contents: read
+concurrency:
+  group: real-token2022-fee-authority-20261211-v1
+  cancel-in-progress: false
+jobs:
+  signed-preflight-no-broadcast:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
+      TOKEN2022_QA_OUT: ${{ github.workspace }}/token2022-fee-preflight
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 144c1d43681872c8efabafa7a0c3d0d6f41ebdef
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned Token-2022 SDK
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Syntax, SDK and TypeScript checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check qa/real-token2022-transferfee-authority-live.cjs
+          (cd bot/src && ./node_modules/.bin/tsc --noEmit)
+      - name: Signed simulation of NEW mainnet Token-2022 mint, two ATAs and transfer-fee configuration — NO SEND
+        shell: bash
+        env:
+          QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test "$DRY_RUN" = true
+          test "$JITO_ENABLED" = false
+          test -n "${QA_WALLET_BACKUP_JSON:-}"
+          mkdir -p "$TOKEN2022_QA_OUT"
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only \
+            qa/real-token2022-transferfee-authority-live.cjs --preflight
+      - name: Preserve public no-send cost, program and signed simulation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-token2022-signed-preflight-no-send
+          path: ${{ github.workspace }}/token2022-fee-preflight/public-results.json
+          if-no-files-found: warn
+          retention-days: 10
+  real-mainnet-nine-stages:
+    needs: signed-preflight-no-broadcast
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.approval == 'AUTHORIZE_REAL_TOKEN2022_TRANSFER_FEE_AND_AUTHORITIES' && github.run_attempt == 1 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      CI: 'true'
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'false'
+      TOKEN2022_LIVE_APPROVAL: ${{ inputs.approval }}
+      TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
+      TOKEN2022_QA_OUT: ${{ github.workspace }}/token2022-fee-live
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 144c1d43681872c8efabafa7a0c3d0d6f41ebdef
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact pinned token program SDK and custody journal sender
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Execute nine real Token-2022 transaction stages on mainnet and verify all finalized receipts
+        shell: bash
+        env:
+          QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$TOKEN2022_LIVE_APPROVAL" = AUTHORIZE_REAL_TOKEN2022_TRANSFER_FEE_AND_AUTHORITIES
+          test -n "${QA_WALLET_BACKUP_JSON:-}"
+          mkdir -p "$TOKEN2022_QA_OUT"
+          node --check qa/real-token2022-transferfee-authority-live.cjs
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only \
+            qa/real-token2022-transferfee-authority-live.cjs --live
+      - name: Archive public signatures and fsynced transaction journal even after partial failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: token2022-real-mainnet-signed-receipts
+          path: |
+            ${{ github.workspace }}/token2022-fee-live/public-results.json
+            ${{ github.workspace }}/token2022-fee-live/custody-journal/*.json
+          if-no-files-found: warn
+          retention-days: 30
