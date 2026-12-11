@@ -1,0 +1,66 @@
+name: Pump.fun launch API funding and fee-order safety — NO SOL
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/pump-launch-budget-and-fee-regression-2026-12-11.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  no-spend-api:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      PINATA_JWT: ''
+      RPC_URL: 'https://api.mainnet-beta.solana.com'
+      SESSION_DIR: '/tmp/stance-pump-launch-budget-session'
+      SESSION_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000001'
+      CUSTODY_JOURNAL_DIR: '/tmp/stance-pump-budget-custody'
+      TRADE_JOURNAL_DIR: '/tmp/stance-pump-budget-trades'
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 0cc854ee996edc618bd6145a464ad5977369dd5c
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd bot
+          npm ci --ignore-scripts --no-audit --no-fund
+          cd src
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Compile complete dashboard and trading source
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd bot && ./node_modules/.bin/tsc --noEmit)
+          (cd bot/src && ./node_modules/.bin/tsc --noEmit)
+      - name: Unit tests for launch all-in budget, Pinata and single-send safety
+        working-directory: bot
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/jest --config jest.config.js --runInBand \
+            tests/unit/pump-launch-budget.test.ts \
+            tests/unit/dashboard-launch-request-safety.test.ts \
+            tests/unit/pump-metadata-pinata.test.ts
+      - name: Actual Next.js API rejects unfunded or invalid live launch requests
+        working-directory: bot
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/playwright test \
+            tests/integration/pump-launch-budget-no-spend.test.ts \
+            --project=api --reporter=line
+      - name: Public pass marker
+        run: echo 'PUMPFUN_LAUNCH_BUDGET_NO_SPEND_API_ACCEPTANCE_PASS'
