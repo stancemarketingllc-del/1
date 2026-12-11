@@ -1,0 +1,68 @@
+name: Pump.fun dashboard Chromium wizard — NO BROADCAST
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/pumpfun-dashboard-browser-acceptance-2026-12-11.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      RPC_URL: 'https://api.mainnet-beta.solana.com'
+      SESSION_DIR: '/tmp/stance-browser-preview-sessions'
+      CUSTODY_JOURNAL_DIR: '/tmp/stance-browser-preview-custody'
+      TRADE_JOURNAL_DIR: '/tmp/stance-browser-preview-trades'
+      SESSION_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000001'
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 16cdb592369c310d57c244daccdf350e498b32c4
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install locked app and trading libraries, no lifecycle scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd bot
+          npm ci --ignore-scripts --no-audit --no-fund
+          cd src
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Check latest dashboard code and test TypeScript
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd bot
+          ./node_modules/.bin/tsc --noEmit
+          cd src
+          ./node_modules/.bin/tsc --noEmit
+      - name: Use installed Chrome, or install isolated Playwright Chromium
+        working-directory: bot
+        shell: bash
+        run: |
+          set -euo pipefail
+          if command -v google-chrome >/dev/null; then
+            echo 'CHROMIUM_ACCEPTANCE_USE_SYSTEM_GOOGLE_CHROME'
+          elif command -v chromium >/dev/null; then
+            echo 'CHROMIUM_ACCEPTANCE_USE_SYSTEM_CHROMIUM'
+          else
+            ./node_modules/.bin/playwright install chromium
+          fi
+      - name: Verify actual dashboard wizard and funding gate in Chromium; no real funds
+        working-directory: bot
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/playwright test tests/e2e/dashboard-launch-dryrun-safe.spec.ts --project=chromium --reporter=line
+      - name: Confirm all UI safety acceptance cases passed
+        run: echo 'PUMPFUN_DASHBOARD_BROWSER_ACCEPTANCE_PASS_NO_SOL'
