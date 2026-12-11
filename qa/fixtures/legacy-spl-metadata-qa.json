@@ -1,0 +1,16 @@
+{
+  "name": "Stance Legacy SPL Metadata QA",
+  "symbol": "SLSMQA",
+  "description": "One-time Solana mainnet simulation fixture for classic SPL mint and Metaplex Token Metadata account. No token is created unless a separately authorized live transaction is submitted.",
+  "image": "https://raw.githubusercontent.com/stancemarketingllc-del/1/main/qa/fixtures/token2022-metadata.svg",
+  "attributes": [
+    {
+      "trait_type": "Purpose",
+      "value": "Mainnet signed simulation"
+    },
+    {
+      "trait_type": "Token Standard",
+      "value": "Classic SPL"
+    }
+  ]
+}
