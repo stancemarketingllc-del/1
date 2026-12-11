@@ -1,0 +1,107 @@
+name: Diagnose funded child Raydium CPMM buy — SIGNED SIMULATION ONLY
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/diagnose-funded-child-raydium-cpmm-no-send.yml]
+permissions:
+  contents: read
+jobs:
+  simulate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+      CI: 'true'
+      JITO_ENABLED: 'false'
+      DRY_RUN: 'true'
+      TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 1fc70ba618abafd506d18f21ff7baa75839ebc5f
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact bot dependencies
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Build signed production CPMM transaction and simulate without sending
+        working-directory: bot/src
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          node -r ts-node/register/transpile-only <<'NODE'
+          'use strict';
+          const {Keypair,Connection,PublicKey}=require('@solana/web3.js');
+          const {Raydium}=require('@raydium-io/raydium-sdk-v2');
+          const bs58=require('bs58');
+          const crypto=require('crypto');
+          const RaydiumSwap=require('./RaydiumSwap').default;
+          const admin='J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb';
+          const child='595EPQo2rSaz4YdCTz9tV1L3dhqjjT8sBXXRtJEiukjw';
+          const poolId='HcRKPTNnd6av9CUYAPmDZFvxFNdGQQXTxqa7ysYHG12o';
+          const mint='4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R';
+          const raw=JSON.parse(process.env.QA_WALLET_BACKUP_JSON||'null');
+          delete process.env.QA_WALLET_BACKUP_JSON;
+          if(!Array.isArray(raw)||raw.length!==64||raw.some(x=>!Number.isInteger(x)||x<0||x>255))
+            throw Error('MISSING_OR_INVALID_TEST_OWNER_BACKUP');
+          const key=Keypair.fromSecretKey(Uint8Array.from(raw));raw.fill(0);
+          if(key.publicKey.toBase58()!==admin)throw Error('OWNER_MISMATCH');
+          const seed=crypto.createHmac('sha512',key.secretKey)
+            .update('qa-singlewallet-custody-v2-2026-12-11').digest().subarray(0,32);
+          const tradingKey=Keypair.fromSeed(seed);seed.fill(0);
+          if(tradingKey.publicKey.toBase58()!==child)throw Error('CHILD_MISMATCH');
+          const conn=new Connection(process.env.RPC_URL,{commitment:'confirmed'});
+          // Do not let any accidental submission pass through.
+          conn.sendRawTransaction=()=>{throw Error('BROADCAST_FORBIDDEN')};
+          conn.sendTransaction=()=>{throw Error('BROADCAST_FORBIDDEN')};
+          (async()=>{
+            const owner=await conn.getBalance(tradingKey.publicKey,'finalized');
+            if(owner!==9850000)throw Error('CHILD_BALANCE_CHANGED: '+owner);
+            const sdk=await Raydium.load({owner:tradingKey,connection:conn,
+              cluster:'mainnet',disableFeatureCheck:true,disableLoadToken:true,
+              blockhashCommitment:'confirmed'});
+            const data=await sdk.api.fetchPoolById({ids:poolId});
+            const pool=data.find(p=>p.id===poolId);
+            if(!pool)throw Error('CPMM_POOL_NOT_FOUND');
+            const swap=new RaydiumSwap(process.env.RPC_URL,bs58.encode(tradingKey.secretKey));
+            // No trading call! buildTx constructs and signs; it does not broadcast.
+            swap.connection.sendRawTransaction=()=>{throw Error('BROADCAST_FORBIDDEN')};
+            swap.connection.sendTransaction=()=>{throw Error('BROADCAST_FORBIDDEN')};
+            const tx=await swap.buildTx('buy',0.001,mint,pool,'CPMM',0.05);
+            const serial=Buffer.from(tx.serialize()).toString('base64');
+            const recent=await swap.connection.getLatestBlockhashAndContext('confirmed');
+            const height=await swap.connection.getBlockHeight('confirmed');
+            const validity=await swap.connection.isBlockhashValid(tx.message.recentBlockhash,'confirmed');
+            const msg=tx.message;
+            const programs=msg.compiledInstructions.map(ix=>msg.staticAccountKeys[ix.programIdIndex]?.toBase58()||'LOOKUP_KEY');
+            const simulate=await fetch(process.env.RPC_URL,{method:'POST',
+              headers:{'Content-Type':'application/json'},
+              body:JSON.stringify({jsonrpc:'2.0',id:2,method:'simulateTransaction',
+                params:[serial,{encoding:'base64',sigVerify:true,replaceRecentBlockhash:false,commitment:'confirmed'}]}),
+              signal:AbortSignal.timeout(24000)});
+            if(!simulate.ok)throw Error('SIMULATE_HTTP_'+simulate.status);
+            const result=await simulate.json();
+            if(result.error)throw Error('SIMULATE_RPC_ERROR_'+JSON.stringify(result.error).slice(0,400));
+            console.log('FUNDED_CHILD_SIGNED_BUY_SIM '+JSON.stringify({
+              child,lamports:owner,txPayer:msg.staticAccountKeys[0].toBase58(),
+              txBlockhash:msg.recentBlockhash,latestBlockhash:recent.value.blockhash,
+              currentHeight:height,latestBlockhashLastValidHeight:recent.value.lastValidBlockHeight,
+              signedTxBlockhashValid:validity.value,
+              signatures:tx.signatures.length,
+              instructionPrograms:programs,
+              simulationErr:result.result?.value?.err,
+              unitsConsumed:result.result?.value?.unitsConsumed,
+              logs:(result.result?.value?.logs||[]).slice(-25)
+            }));
+            if(result.result?.value?.err)throw Error('FUNDED_CHILD_SIGNED_BUY_SIMULATION_FAILED');
+            console.log('FUNDED_CHILD_SIGNED_BUY_SIMULATION_PASS_NO_BROADCAST');
+          })().catch(e=>{console.error('FUNDED_CHILD_SIM_DIAGNOSTIC_ERROR '+String(e.message).replace(/https?:\/\/[^\s]+/g,'[RPC]').slice(0,380));process.exitCode=1});
+          NODE
