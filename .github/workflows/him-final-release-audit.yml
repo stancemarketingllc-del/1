@@ -22,9 +22,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: gamblerspassion/home-internet-match
-          ref: cff31f195d49fdc5cca0ec441b5f2773544830bb
+          ref: 897d93719566e83fabb6b9f0dab99c337ccdc847
           persist-credentials: false
-      - run: test "$(git rev-parse HEAD)" = cff31f195d49fdc5cca0ec441b5f2773544830bb
+      - run: test "$(git rev-parse HEAD)" = 897d93719566e83fabb6b9f0dab99c337ccdc847
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -43,6 +43,7 @@ jobs:
             printf '%s %s\n' "$label" "$code" | tee -a evidence/final-audit/status.txt
             tail -c 8000 "evidence/final-audit/$label.log"
           }
+          check launch-metadata node --input-type=module -e "import {internet4AllMetadata as meta} from './src/lib/i4a-metadata.mjs'; import {listRenderablePaths,getSeoDisposition} from './src/lib/seo-publication.mjs'; import {predecessorSlugs,successorSlugs,localArticleRedirects} from './src/lib/him-article-migration.mjs'; import assert from 'node:assert/strict'; const routes=new Set(listRenderablePaths()); assert.equal(localArticleRedirects().length,0); for(const slug of predecessorSlugs)assert(!routes.has('/blog/'+slug)); for(const slug of successorSlugs)assert.equal(getSeoDisposition('/blog/'+slug).decision,'INDEX'); for(const path of ['/','/internet-providers/cincinnati-oh','/internet-providers/dallas-tx','/internet-providers/zip/45238','/internet-providers/ohio','/provider/att-fiber','/provider/frontier','/provider/brightspeed','/provider/spectrum','/provider/optimum','/cheap-internet','/deals'])console.log(JSON.stringify({path,...meta(path)}))"
           check commercial-parity node qa/him-fin-commercial-parity.mjs
           check all-zip-plans node qa/him-commercial-baseline.mjs
           check all-partner-price-presence node qa/him-partner-priced-plans.mjs
@@ -72,9 +73,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: gamblerspassion/home-internet-match
-          ref: cff31f195d49fdc5cca0ec441b5f2773544830bb
+          ref: 897d93719566e83fabb6b9f0dab99c337ccdc847
           persist-credentials: false
-      - run: test "$(git rev-parse HEAD)" = cff31f195d49fdc5cca0ec441b5f2773544830bb
+      - run: test "$(git rev-parse HEAD)" = 897d93719566e83fabb6b9f0dab99c337ccdc847
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -113,9 +114,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: gamblerspassion/home-internet-match
-          ref: cff31f195d49fdc5cca0ec441b5f2773544830bb
+          ref: 897d93719566e83fabb6b9f0dab99c337ccdc847
           persist-credentials: false
-      - run: test "$(git rev-parse HEAD)" = cff31f195d49fdc5cca0ec441b5f2773544830bb
+      - run: test "$(git rev-parse HEAD)" = 897d93719566e83fabb6b9f0dab99c337ccdc847
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
