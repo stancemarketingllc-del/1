@@ -279,7 +279,7 @@ async function main(){
  // 5 — Withdraw withheld fees to another owned account.
  await send('WITHDRAW_WITHHELD_TRANSFER_FEE',new Transaction().add(
   createWithdrawWithheldTokensFromAccountsInstruction(
-   mint.publicKey,adminATA,owner.publicKey,[childATA],[],TOKEN_2022_PROGRAM_ID)
+   mint.publicKey,adminATA,owner.publicKey,[],[childATA],TOKEN_2022_PROGRAM_ID)
  ));
  accts=await ensureOwners();
  const afterFee=getTransferFeeAmount(accts.b);
