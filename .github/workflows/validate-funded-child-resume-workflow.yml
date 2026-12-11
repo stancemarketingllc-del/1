@@ -1,0 +1,19 @@
+name: Verify funded-child resume workflow YAML (NO BROADCAST)
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/validate-funded-child-resume-workflow.yml]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check YAML parser and actionlint
+        shell: bash
+        run: |
+          set -euo pipefail
+          ruby -ryaml -e 'YAML.parse_file(ARGV[0]); puts "YAML_SYNTAX_PASS"' .github/workflows/ONE_WALLET_CUSTODY_RESUME_LIVE.yml
+          go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 -color=false -verbose .github/workflows/ONE_WALLET_CUSTODY_RESUME_LIVE.yml
