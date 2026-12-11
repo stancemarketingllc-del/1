@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 870ef48c07fb65443102a8eaa835885a80671dd7
+          ref: bfaa06a498d90328ea42c6522ff0f7f310d3a5ea
           path: bot
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -44,6 +44,7 @@ jobs:
           ./node_modules/.bin/jest --config jest.config.js --runInBand --silent \
             tests/unit/raydium-live-program-selection.test.ts \
             tests/unit/raydium-sdk-migration.test.ts \
+            tests/unit/raydium-sdk-token-refresh.test.ts \
             tests/unit/raydium-direct-journal.test.ts \
             tests/unit/pump-direct-transaction.test.ts \
             tests/unit/pump-market-validation.test.ts \
