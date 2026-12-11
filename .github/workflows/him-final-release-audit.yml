@@ -22,9 +22,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: gamblerspassion/home-internet-match
-          ref: f16377a02b98199a3cc6debc7b1a39aa981b9631
+          ref: 87a347ec501dc6820542fda5afecea7657fc28d4
           persist-credentials: false
-      - run: test "$(git rev-parse HEAD)" = f16377a02b98199a3cc6debc7b1a39aa981b9631
+      - run: test "$(git rev-parse HEAD)" = 87a347ec501dc6820542fda5afecea7657fc28d4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -72,9 +72,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: gamblerspassion/home-internet-match
-          ref: f16377a02b98199a3cc6debc7b1a39aa981b9631
+          ref: 87a347ec501dc6820542fda5afecea7657fc28d4
           persist-credentials: false
-      - run: test "$(git rev-parse HEAD)" = f16377a02b98199a3cc6debc7b1a39aa981b9631
+      - run: test "$(git rev-parse HEAD)" = 87a347ec501dc6820542fda5afecea7657fc28d4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -89,12 +89,6 @@ jobs:
           mkdir -p evidence
           python3 - <<'PY'
           from pathlib import Path
-          p=Path('qa/him-result-checkout-safety.mjs')
-          lines=p.read_text().splitlines()
-          broken=next(i for i,l in enumerate(lines) if 'legacy cards must rank last' in l)
-          tail=next(i for i,l in enumerate(lines) if l.startswith('+p.price.toFixed'))
-          lines[broken]=lines[broken].split("assert((await card.innerText()).includes('")[0]+"""const actualPrice=await card.locator('.ps-price-value').innerText();assert.equal(Number(actualPrice.replace(/[^0-9.]/g,'')),p.price);assert.equal(await card.locator('a[data-signup-plan="High-Speed Internet"]').count(),1);}}"""
-          p.write_text('\n'.join(lines[:broken+1]+lines[tail+1:])+'\n')
           p=Path('astro.config.mjs')
           p.write_text(p.read_text().replace('defineConfig({','defineConfig({\n  devToolbar: { enabled: false },',1))
           PY
@@ -119,9 +113,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: gamblerspassion/home-internet-match
-          ref: f16377a02b98199a3cc6debc7b1a39aa981b9631
+          ref: 87a347ec501dc6820542fda5afecea7657fc28d4
           persist-credentials: false
-      - run: test "$(git rev-parse HEAD)" = f16377a02b98199a3cc6debc7b1a39aa981b9631
+      - run: test "$(git rev-parse HEAD)" = 87a347ec501dc6820542fda5afecea7657fc28d4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
