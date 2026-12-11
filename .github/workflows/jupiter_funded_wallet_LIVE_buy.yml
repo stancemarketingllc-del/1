@@ -1,0 +1,71 @@
+name: Jupiter LIVE — existing wallet 0.005 SOL buy
+
+on:
+  workflow_dispatch:
+    inputs:
+      approval:
+        description: 'To authorize exactly one funded mainnet buy, enter BUY_0.005_SOL'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: funded-wallet-one-time-jupiter-buy-dec-2026
+  cancel-in-progress: false
+
+jobs:
+  live-buy:
+    # This acceptance workflow intentionally never permits a second funded
+    # execution. If the outcome is unclear, reconcile the original signature.
+    if: ${{ inputs.approval == 'BUY_0.005_SOL' && github.run_number == 1 && github.run_attempt == 1 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment:
+      name: ENV
+    env:
+      DRY_RUN: 'false'
+      RPC_URL: ${{ secrets.RPC_URL }}
+      JUPITER_API_KEY: ${{ secrets.JUPITER_API_KEY }}
+    steps:
+      - name: Checkout pinned approved trading bot development code
+        uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: ef5fc396baaaf487681a2a22904720f4f9a06e9d
+          path: bot
+          persist-credentials: false
+
+      - name: Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install pinned transaction dependencies (no install scripts)
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Buy 0.005 SOL via Jupiter; verify finalized chain receipt
+        shell: bash
+        env:
+          QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          if [[ -z "${QA_WALLET_BACKUP_JSON:-}" ]]; then
+            echo 'SETUP_ERROR: QA_WALLET_BACKUP_JSON missing in GitHub environment ENV'
+            exit 2
+          fi
+          export QA_WALLET_BACKUP_PATH="$RUNNER_TEMP/existing-wallet-backup.json"
+          printf '%s' "$QA_WALLET_BACKUP_JSON" > "$QA_WALLET_BACKUP_PATH"
+          unset QA_WALLET_BACKUP_JSON
+          trap 'rm -f "$QA_WALLET_BACKUP_PATH"' EXIT
+          export JUPITER_SPOT_PERSISTENT_JOURNAL_DIR="$RUNNER_TEMP/jupiter-one-shot-journal"
+          if [[ -z "${RPC_URL:-}" ]]; then
+            echo 'SETUP_ERROR: RPC_URL missing in GitHub environment ENV'
+            exit 2
+          fi
+          cd bot/src
+          node -r ts-node/register/transpile-only jupiterOwnerFundedQaBuy.ts --broadcast
