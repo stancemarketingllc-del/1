@@ -1,0 +1,54 @@
+name: REAL Pinata public token metadata upload — NO SOLANA
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/real-pinata-token-metadata-upload-smoke.yml'
+      - 'qa/pinata-real-metadata-upload-smoke.cjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  real-ipfs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment:
+      name: ENV
+    env:
+      PINATA_JWT: ${{ secrets.PINATA_JWT }}
+      PINATA_SMOKE_RESULTS: ${{ github.workspace }}/pinata-metadata-results.json
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 0cc854ee996edc618bd6145a464ad5977369dd5c
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned dependencies
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Send one public test image and metadata JSON to Pinata and read back via IPFS gateway
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          node --check qa/pinata-real-metadata-upload-smoke.cjs
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only qa/pinata-real-metadata-upload-smoke.cjs
+      - name: Archive public result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pinata-real-public-image-json-upload-result
+          path: ${{ github.workspace }}/pinata-metadata-results.json
+          if-no-files-found: warn
+          retention-days: 10
