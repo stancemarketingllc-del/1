@@ -1,0 +1,63 @@
+name: Post-buy RAY wallet and SDK account check (READ ONLY)
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/post-buy-ray-account-check.yml]
+permissions:
+  contents: read
+jobs:
+  read-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 9a7bf4b00ba366a20f20aa11e96ff42721546986
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: bot/src
+      - name: Inspect wallet balance and forced SDK refresh - no signing, no trades
+        working-directory: bot/src
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const {Connection,PublicKey}=require('@solana/web3.js');
+          const {Raydium}=require('@raydium-io/raydium-sdk-v2');
+          const w=new PublicKey('J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb');
+          const mint='4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R';
+          const tx='2B2S3Dr3JiTUvrW79K1aE2YpVYJY9oMxbhpzsf7MuZzEnTNRiz4h1mKuZu5GfxyVWz6dmx2cuicbyBz733eDh35u';
+          (async()=>{
+            const conn=new Connection(process.env.RPC_URL,{commitment:'finalized',disableRetryOnRateLimit:true});
+            const [sol,tokens,txInfo,hist]=await Promise.all([
+              conn.getBalance(w,'finalized'),
+              conn.getParsedTokenAccountsByOwner(w,{mint:new PublicKey(mint)},'finalized'),
+              conn.getTransaction(tx,{commitment:'finalized',maxSupportedTransactionVersion:0}),
+              conn.getSignaturesForAddress(w,{limit:3},'finalized')
+            ]);
+            if(!txInfo||txInfo.meta?.err||txInfo.transaction.signatures[0]!==tx)
+              throw Error('PURCHASE_RECEIPT_NOT_FINALIZED');
+            const amt=tokens.value.reduce((n,x)=>n+BigInt(x.account.data.parsed.info.tokenAmount.amount),0n);
+            console.log('PUBLIC_WALLET_READ_ONLY '+JSON.stringify({wallet:w.toBase58(),sol:sol/1e9,rayBaseUnits:amt.toString(),
+              rayAccounts:tokens.value.map(x=>({address:x.pubkey.toBase58(),amount:x.account.data.parsed.info.tokenAmount.amount})),
+              mostRecentSignature:hist[0]?.signature,verifiedPurchaseSignature:tx}));
+            const sdk=await Raydium.load({owner:w,connection:conn,cluster:'mainnet',
+              disableFeatureCheck:true,disableLoadToken:true,blockhashCommitment:'confirmed'});
+            const fetched=await sdk.account.fetchWalletTokenAccounts({forceUpdate:true,commitment:'finalized'});
+            const raySdk=fetched.tokenAccountRawInfos.filter(x=>x.accountInfo.mint.toBase58()===mint);
+            const sdkTotal=raySdk.reduce((n,x)=>n+BigInt(x.accountInfo.amount.toString()),0n);
+            console.log('RAYDIUM_SDK_FORCE_REFRESH_READ_ONLY '+JSON.stringify({
+              baseUnits:sdkTotal.toString(),accounts:raySdk.map(x=>x.pubkey.toBase58()),matchesOnChain:amt===sdkTotal}));
+            if(amt!==sdkTotal)throw Error('SDK_FORCED_REFRESH_MISMATCH');
+            console.log('READ_ONLY_RAY_ACCOUNT_CHECK_PASS');
+          })().catch(e=>{console.error('READ_ONLY_RAY_ACCOUNT_CHECK_FAILED '+String(e.message).slice(0,220));process.exitCode=1});
+          NODE
