@@ -47,7 +47,8 @@ jobs:
             ['BONK','DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263'],
             ['USDT','Es9vMFrzaCER3DUD4bo2mW5N16c6pvKcYcTcCT6Qfmv'],
           ];
-          const types={Standard:'AMM',StandardCpmm:'CPMM'};
+          // Raydium API 'Standard' is not sufficient to distinguish programs.
+          // Match the actual deployed program id, not the UI pool-type label.
           const safe=(e)=>String(e?.message||e).replace(/https?:\/\/\S+/g,'[URL]').slice(0,155);
           (async()=>{
             if(!process.env.RPC_URL)throw Error('NO_CONFIGURED_MAINNET_RPC');
@@ -67,9 +68,11 @@ jobs:
                 const pools=Array.isArray(all?.data)?all.data:[];
                 console.log('RAYDIUM_POOL_LOOKUP='+JSON.stringify({
                   symbol,poolCount:pools.length,
-                  types:[...new Set(pools.map(p=>p.type))]}));
+                  types:[...new Set(pools.map(p=>p.type))],
+                  programs:[...new Set(pools.map(p=>p.programId))].slice(0,12)}));
                 for(const p of pools){
-                  const type=types[p.type];
+                  const type=p.programId===swapConfig.RAYDIUM_CPMM?'CPMM':
+                    p.programId===swapConfig.RAYDIUM_AMM_V4?'AMM':null;
                   if(!type)continue;
                   if(!(p.mintA?.address===WSOL&&p.mintB?.address===mint) &&
                      !(p.mintB?.address===WSOL&&p.mintA?.address===mint))continue;
