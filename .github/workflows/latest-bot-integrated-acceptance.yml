@@ -20,6 +20,10 @@ concurrency:
   cancel-in-progress: true
 jobs:
   current-source-and-unit:
+    # The first checkout resolves exactly one source revision. All later jobs
+    # must test this immutable commit, never re-checkout moving branch HEAD.
+    outputs:
+      source_sha: ${{ steps.lock_source.outputs.sha }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -41,6 +45,13 @@ jobs:
           ref: fix/pump-trade-validation-2026-12-09
           path: bot
           persist-credentials: false
+      - name: Pin exact bot source SHA for ALL test jobs
+        id: lock_source
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "sha=$(git -C bot rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          git -C bot rev-parse HEAD
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -67,6 +78,7 @@ jobs:
           test -z "${PINATA_JWT:-}"
           ./node_modules/.bin/jest --config jest.config.js --runInBand --silent
   current-api-and-browser:
+    needs: [current-source-and-unit]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -85,9 +97,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: fix/pump-trade-validation-2026-12-09
+          ref: ${{ needs['current-source-and-unit'].outputs.source_sha }}
           path: bot
           persist-credentials: false
+      - name: Confirm exact frozen bot SHA matches unit-test source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C bot rev-parse HEAD)" = "${{ needs['current-source-and-unit'].outputs.source_sha }}"
+          git -C bot rev-parse HEAD
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
