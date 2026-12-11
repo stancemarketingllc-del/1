@@ -1,0 +1,51 @@
+name: Custody funding RPC fix — mocked regression, no broadcast
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/custody-funding-rpc-fix-regression.yml]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      CI: 'true'
+      RPC_URL: https://api.mainnet-beta.solana.com
+    steps:
+      - name: Checkout exact corrected bot commit
+        uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fc61a1beb02053ea70ece9b21ccea570d2a650b2
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install locked bot/backend dependencies
+        run: |
+          cd bot && npm ci --ignore-scripts --no-audit --no-fund
+          cd src && npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify TypeScript compile
+        run: |
+          set -euo pipefail
+          cd bot/src && ./node_modules/.bin/tsc --noEmit
+          cd .. && ./node_modules/.bin/tsc --noEmit
+      - name: Exercise signed custody submission, stale blockhash, HTTP timeout and 100-wallet mock regression
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = true
+          test -z "${QA_WALLET_BACKUP_JSON:-}"
+          test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --silent \
+            tests/unit/custody-crash-boundaries.test.ts \
+            tests/unit/custody-rpc-stress.test.ts \
+            tests/unit/custody-collection-100wallet.test.ts \
+            tests/unit/custody-lifecycle-safety.test.ts \
+            tests/unit/distribution.test.ts \
+            tests/unit/rotation-funding-lifecycle.test.ts \
+            tests/unit/trade-journal.test.ts
