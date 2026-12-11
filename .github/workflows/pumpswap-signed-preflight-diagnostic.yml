@@ -59,7 +59,7 @@ jobs:
             console.log('PUMPSWAP_LIVE_VENUE_VERIFIED');
             const swap=new RaydiumSwap(process.env.RPC_URL,bs58.encode(signer.secretKey));
             swap.connection=conn;
-            const signed=await swap.buildTx('buy',0.001,MINT,poolInfo,'PumpSwap',0.02);
+            const signed=await swap.buildTx('buy',0.001,MINT,poolInfo,'PumpSwap',0.08);
             console.log('PUMPSWAP_SIGNED_BUILD_SUCCEEDED_NOT_BROADCAST '+JSON.stringify({
               bytes:signed.serialize().length,
               instructions:signed.message.compiledInstructions.length,
