@@ -1,0 +1,43 @@
+name: HIM metadata source verification
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/him-metadata-source-check.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CI: 'true'
+  HIM_RELEASE_AUTHORIZED: 'false'
+  I4A_RELEASE_AUTHORIZED: 'false'
+  HIM_ORDER_SUBMISSION_ENABLED: 'false'
+jobs:
+  metadata:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: gamblerspassion/home-internet-match
+          ref: 8d6409177348105de3c921c1c889538d6fd7a012
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = 8d6409177348105de3c921c1c889538d6fd7a012
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test qa/him-search-hooks.test.mjs
+      - name: Generate actual metadata from source catalogs
+        run: |
+          node --input-type=module <<'JS'
+          import {internet4AllMetadata as meta} from './src/lib/i4a-metadata.mjs';
+          import {listRenderablePaths,getSeoDisposition} from './src/lib/seo-publication.mjs';
+          import {getTemplateMarket} from './src/lib/template-market.mjs';
+          import {getSupplementalMarket} from './src/lib/supplemental-market.mjs';
+          import {strongest,dollars} from './src/lib/him-search-hooks.mjs';
+          import assert from 'node:assert/strict';
+          const paths=listRenderablePaths();
+          const samples=['/','/internet-providers/dallas-tx','/internet-providers/cincinnati-oh','/internet-providers/dayton-oh','/internet-providers/cedar-rapids-ia','/internet-providers/ohio','/internet-providers/texas','/provider/att-fiber','/provider/frontier','/provider/brightspeed','/provider/spectrum','/provider/optimum','/deals/frontier','/cheap-internet','/cheap-internet/oh','/deals','/movers','/internet-types/fiber'];
+          const z=paths.find(p=>getSeoDisposition(p)?.family==='zip'&&getSeoDisposition(p)?.decision==='INDEX');if(z)samples.push(z);
+          for(const f of ['provider-city','provider-state','neighborhood']){const p=paths.find(p=>getSeoDisposition(p)?.family===f&&getSeoDisposition(p)?.decision==='INDEX');if(p)samples.push(p);}
+          for(const path of samples){if(!paths.includes(path)){console.log('SKIP not renderable '+path);continue;}const m=meta(path);const f=getSeoDisposition(path)?.family;console.log('META '+JSON.stringify({path,family:f,...m,titleChars:m.title.length,descriptionChars:m.description.length}));if(['city','zip','state','neighborhood','provider-city','provider-state'].includes(f)){const market=getTemplateMarket(path);if(market){const rows=['city','zip','neighborhood'].includes(f)?[...market.providers,...getSupplementalMarket(market.zipCodes)]:market.providers;const h=strongest(rows,{local:true});if(h.entry)assert(m.title.endsWith(dollars(h.entry.monthlyPrice)),path+' wrong price');assert(!/\bUp to\b/i.test(m.title),path+' speed-led title');}}}
+          JS
