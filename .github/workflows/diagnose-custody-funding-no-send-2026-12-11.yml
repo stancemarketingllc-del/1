@@ -1,0 +1,87 @@
+name: Diagnose SOL custody funding signed simulation — NO BROADCAST
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/diagnose-custody-funding-no-send-2026-12-11.yml]
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+      DRY_RUN: 'true'
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 1c4a8e58b2b62c14a34bdbb752cc7d1a2defbe75
+          path: bot
+          persist-credentials: false
+      - name: Install locked Solana modules
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Simulate exactly the failed 0.00985 SOL funding transfer, with signature verification
+        working-directory: bot/src
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          node <<'NODE'
+          'use strict';
+          const {Connection,Keypair,Transaction,SystemProgram,PublicKey}=require('@solana/web3.js');
+          const crypto=require('crypto');
+          const input=JSON.parse(process.env.QA_WALLET_BACKUP_JSON||'null');
+          delete process.env.QA_WALLET_BACKUP_JSON;
+          if(!Array.isArray(input)||input.length!==64||input.some(x=>!Number.isInteger(x)||x<0||x>255))
+            throw Error('QA_OWNER_SECRET_UNAVAILABLE');
+          const admin=Keypair.fromSecretKey(Uint8Array.from(input));input.fill(0);
+          const owner='J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb';
+          const label='qa-singlewallet-custody-v1-2026-12-11';
+          if(admin.publicKey.toBase58()!==owner)throw Error('WRONG_OWNER');
+          const seed=crypto.createHmac('sha512',admin.secretKey).update(label).digest().subarray(0,32);
+          const child=Keypair.fromSeed(seed);seed.fill(0);
+          if(child.publicKey.toBase58()!=='5DCwyVYGmYCjh1TdBYSKMY7Fp7QHcWkg2UGrRq9Y54ve')throw Error('CHILD_DERIVATION_MISMATCH');
+          const conn=new Connection(process.env.RPC_URL,{commitment:'confirmed'});
+          for(const p of ['sendRawTransaction','sendTransaction','sendEncodedTransaction'])
+            conn[p]=()=>{throw Error('BROADCAST_HARD_BLOCKED')};
+          (async()=>{
+            const genesis=await conn.getGenesisHash();
+            if(genesis!=='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d')throw Error('NOT_MAINNET');
+            const latest=await conn.getLatestBlockhash('confirmed');
+            const height=await conn.getBlockHeight('confirmed');
+            const tx=new Transaction().add(SystemProgram.transfer({
+              fromPubkey:admin.publicKey,toPubkey:child.publicKey,lamports:9850000
+            }));
+            tx.feePayer=admin.publicKey;
+            tx.recentBlockhash=latest.blockhash;
+            tx.sign(admin);
+            const [fee,simulation,valid,ownerBal,childBal]=await Promise.all([
+              conn.getFeeForMessage(tx.compileMessage(),'confirmed'),
+              conn.simulateTransaction(tx,{sigVerify:true,replaceRecentBlockhash:false,commitment:'confirmed'}),
+              conn.isBlockhashValid(latest.blockhash,'confirmed'),
+              conn.getBalance(admin.publicKey,'finalized'),
+              conn.getBalance(child.publicKey,'finalized')
+            ]);
+            console.log('CUSTODY_SIGNED_DIAG '+JSON.stringify({
+              from:admin.publicKey.toBase58(),to:child.publicKey.toBase58(),
+              transferLamports:9850000,estimatedFeeLamports:fee.value,
+              simulationError:simulation.value.err,
+              simulationUnits:simulation.value.unitsConsumed,
+              logs:simulation.value.logs?.slice(-15),
+              sourceCurrentLamports:ownerBal,destCurrentLamports:childBal,
+              blockhashValid:valid.value,
+              blockHeight:height,
+              lastValidBlockHeight:latest.lastValidBlockHeight
+            }));
+            if(simulation.value.err)throw Error('CUSTODY_SIGNED_SIMULATION_REJECTED');
+            console.log('CUSTODY_SIGNED_SIMULATION_PASS_NO_BROADCAST');
+          })().catch(e=>{console.error('CUSTODY_SIGNED_DIAG_FAILED '+String(e.message).slice(0,240));process.exitCode=1});
+          NODE
