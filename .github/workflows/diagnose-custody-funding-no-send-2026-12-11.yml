@@ -65,7 +65,19 @@ jobs:
             tx.sign(admin);
             const [fee,simulation,valid,ownerBal,childBal]=await Promise.all([
               conn.getFeeForMessage(tx.compileMessage(),'confirmed'),
-              conn.simulateTransaction(tx,{sigVerify:true,replaceRecentBlockhash:false,commitment:'confirmed'}),
+              (async()=>{
+                const r=await fetch(process.env.RPC_URL,{
+                  method:'POST',headers:{'Content-Type':'application/json'},
+                  body:JSON.stringify({jsonrpc:'2.0',id:3,method:'simulateTransaction',params:[
+                    tx.serialize().toString('base64'),
+                    {encoding:'base64',sigVerify:true,replaceRecentBlockhash:false,commitment:'confirmed'}
+                  ]}),signal:AbortSignal.timeout(20000)
+                });
+                if(!r.ok)throw Error('SIMULATION_RPC_HTTP_'+r.status);
+                const j=await r.json();
+                if(j.error)throw Error('SIMULATION_RPC_ERROR_'+JSON.stringify(j.error).slice(0,350));
+                return j.result;
+              })(),
               conn.isBlockhashValid(latest.blockhash,'confirmed'),
               conn.getBalance(admin.publicKey,'finalized'),
               conn.getBalance(child.publicKey,'finalized')
