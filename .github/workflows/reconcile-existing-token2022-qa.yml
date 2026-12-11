@@ -1,0 +1,56 @@
+name: Reconcile existing Token-2022 authorities and balances — READ ONLY
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/reconcile-existing-token2022-qa.yml'
+      - 'qa/token2022-authority-onchain-reconcile.cjs'
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      TOKEN2022_READ_ONLY_OUT: ${{ github.workspace }}/token2022-reconcile
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 144c1d43681872c8efabafa7a0c3d0d6f41ebdef
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned Token-2022 SDK
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify script is read-only and syntax valid
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = true
+          test "$JITO_ENABLED" = false
+          test -z "${QA_WALLET_BACKUP_JSON:-}"
+          node --check qa/token2022-authority-onchain-reconcile.cjs
+      - name: Read independent mainnet mint extensions, frozen states, and all authority fields
+        run: |
+          set -euo pipefail
+          mkdir -p "$TOKEN2022_READ_ONLY_OUT"
+          node qa/token2022-authority-onchain-reconcile.cjs
+      - name: Save proof even if an authority remains
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: token2022-post-failure-mainnet-readonly-reconciliation
+          path: ${{ github.workspace }}/token2022-reconcile/reconcile.json
+          if-no-files-found: warn
+          retention-days: 30
