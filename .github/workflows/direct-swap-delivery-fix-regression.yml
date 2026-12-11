@@ -1,0 +1,49 @@
+name: Direct DEX swap signature delivery fix — MOCKED, NO BROADCAST
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/direct-swap-delivery-fix-regression.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      RPC_URL: https://api.mainnet-beta.solana.com
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 64ff281af3b342b252494288324b36c02f7c41ca
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install locked bot and dashboard packages
+        run: |
+          cd bot && npm ci --ignore-scripts --no-audit --no-fund
+          cd src && npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify TypeScript compilation
+        run: |
+          cd bot/src && ./node_modules/.bin/tsc --noEmit
+          cd .. && ./node_modules/.bin/tsc --noEmit
+      - name: Test all shared direct trade paths and signed transaction delivery safeguards
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = true
+          test -z "${QA_WALLET_BACKUP_JSON:-}"
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --silent \
+            tests/unit/raydium-direct-journal.test.ts \
+            tests/unit/raydium-live-program-selection.test.ts \
+            tests/unit/raydium-sdk-migration.test.ts \
+            tests/unit/raydium-sdk-token-refresh.test.ts \
+            tests/unit/pump-direct-transaction.test.ts \
+            tests/unit/pump-market-validation.test.ts \
+            tests/unit/pump-portal-safety.test.ts \
+            tests/unit/trade-journal.test.ts
