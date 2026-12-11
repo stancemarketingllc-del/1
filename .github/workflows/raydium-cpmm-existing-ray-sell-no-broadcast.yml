@@ -1,0 +1,109 @@
+name: Raydium CPMM existing RAY SELL build and simulation (NO BROADCAST)
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/raydium-cpmm-existing-ray-sell-no-broadcast.yml]
+permissions:
+  contents: read
+jobs:
+  signed-but-unsent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'false'
+      CI: 'true'
+    steps:
+      - name: Checkout updated bot branch
+        uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 870ef48c07fb65443102a8eaa835885a80671dd7
+          path: bot
+          persist-credentials: false
+      - name: Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install locked dependencies
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: TypeScript compilation
+        working-directory: bot/src
+        run: npx tsc --noEmit
+      - name: Construct and simulate sell of current RAY position, never submit transaction
+        working-directory: bot/src
+        shell: bash
+        env:
+          QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+        run: |
+          set -euo pipefail
+          set +x
+          node -r ts-node/register/transpile-only <<'NODE'
+          const { Connection, Keypair, PublicKey, VersionedTransaction } = require('@solana/web3.js');
+          const { Raydium } = require('@raydium-io/raydium-sdk-v2');
+          const bs58 = require('bs58');
+          const Decimal = require('decimal.js');
+          const RaydiumSwap = require('./RaydiumSwap').default;
+          const { swapConfig } = require('./swapConfig');
+          const WALLET='J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb';
+          const MINT='4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R';
+          const POOL='HcRKPTNnd6av9CUYAPmDZFvxFNdGQQXTxqa7ysYHG12o';
+          const BUY='2B2S3Dr3JiTUvrW79K1aE2YpVYJY9oMxbhpzsf7MuZzEnTNRiz4h1mKuZu5GfxyVWz6dmx2cuicbyBz733eDh35u';
+          const WSOL='So11111111111111111111111111111111111111112';
+          async function main(){
+            if(!process.env.RPC_URL || !process.env.QA_WALLET_BACKUP_JSON)throw Error('ENV_NOT_CONFIGURED');
+            const keyData=JSON.parse(process.env.QA_WALLET_BACKUP_JSON);
+            if(!Array.isArray(keyData)||keyData.length!==64)throw Error('UNEXPECTED_WALLET_FILE');
+            const signer=Keypair.fromSecretKey(Uint8Array.from(keyData));
+            keyData.fill(0);
+            if(signer.publicKey.toBase58()!==WALLET)throw Error('WRONG_OWNER_WALLET');
+            const conn=new Connection(process.env.RPC_URL,{commitment:'confirmed',disableRetryOnRateLimit:true});
+            const neverSend=()=>{throw Error('NO_BROADCAST_POLICY');};
+            conn.sendRawTransaction=neverSend;
+            conn.sendTransaction=neverSend;
+            conn.sendEncodedTransaction=neverSend;
+            const [genesis,receipt,history,accounts,poolOnChain]=await Promise.all([
+              conn.getGenesisHash(),
+              conn.getTransaction(BUY,{commitment:'finalized',maxSupportedTransactionVersion:0}),
+              conn.getSignaturesForAddress(signer.publicKey,{limit:1},'finalized'),
+              conn.getParsedTokenAccountsByOwner(signer.publicKey,{mint:new PublicKey(MINT)},'finalized'),
+              conn.getAccountInfo(new PublicKey(POOL),'finalized')
+            ]);
+            if(genesis!=='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d')throw Error('WRONG_NETWORK');
+            if(!receipt||receipt.meta?.err||receipt.transaction.signatures[0]!==BUY)throw Error('ORIGINAL_BUY_NOT_FINALIZED');
+            if(history.length!==1||history[0].signature!==BUY||history[0].err)throw Error('WALLET_HAS_NEWER_ACTIVITY');
+            if(poolOnChain?.owner.toBase58()!==swapConfig.RAYDIUM_CPMM)throw Error('WRONG_POOL_PROGRAM');
+            const bal=accounts.value.reduce((a,x)=>a+BigInt(x.account.data.parsed.info.tokenAmount.amount),0n);
+            if(bal!==49775n)throw Error('PURCHASED_RAY_POSITION_CHANGED');
+            const decimals=accounts.value[0]?.account.data.parsed.info.tokenAmount.decimals;
+            if(!Number.isInteger(decimals)||decimals<0||decimals>18)throw Error('DECIMALS_NOT_VERIFIED');
+            console.log('EXISTING_RAY_POSITION_VERIFIED '+JSON.stringify({baseUnits:bal.toString(),decimals,owner:WALLET}));
+            const raydium=await Raydium.load({owner:signer,connection:conn,cluster:'mainnet',
+              disableFeatureCheck:true,disableLoadToken:true,blockhashCommitment:'confirmed'});
+            const matches=await raydium.api.fetchPoolById({ids:POOL});
+            const market=matches.find(p=>p.id===POOL&&p.programId===swapConfig.RAYDIUM_CPMM&&
+              [p.mintA?.address,p.mintB?.address].includes(WSOL)&&
+              [p.mintA?.address,p.mintB?.address].includes(MINT));
+            if(!market)throw Error('EXACT_POOL_NOT_FOUND');
+            const amountDecimal=new Decimal(bal.toString()).div(new Decimal(10).pow(decimals));
+            const amount=amountDecimal.toNumber();
+            if(!new Decimal(amount.toString()).mul(new Decimal(10).pow(decimals)).floor().eq(bal.toString()))
+              throw Error('EXACT_BALANCE_NOT_REPRESENTABLE');
+            const swap=new RaydiumSwap(process.env.RPC_URL,bs58.encode(signer.secretKey));
+            swap.connection=conn;
+            const signed=await swap.buildTx('sell',amount,MINT,market,'CPMM',0.02);
+            if(!(signed instanceof VersionedTransaction)||!signed.message.staticAccountKeys[0].equals(signer.publicKey))
+              throw Error('BAD_TRANSACTION_BUILDER_RESULT');
+            if(!signed.signatures[0]||signed.signatures[0].every(x=>x===0))throw Error('MISSING_SIGNATURE');
+            console.log('CPMM_RAY_SELL_BUILDER_SIGNED_NOT_SENT '+JSON.stringify({size:signed.serialize().length,amount:amountDecimal.toString()}));
+            const result=await conn.simulateTransaction(signed,{sigVerify:true,replaceRecentBlockhash:false,commitment:'confirmed'});
+            if(result.value.err)throw Error('SIGNED_SELL_SIMULATION_FAILED '+JSON.stringify(result.value.err)+' logs '+JSON.stringify((result.value.logs||[]).slice(-10)));
+            console.log('CPMM_EXISTING_RAY_SELL_SIMULATION_PASS '+JSON.stringify({units:result.value.unitsConsumed,owner:WALLET}));
+            console.log('NO_BROADCAST_OR_WALLET_CHANGE_CONFIRMED');
+          }
+          main().catch(e=>{console.error('CPMM_EXISTING_RAY_SELL_TEST_FAILED '+String(e.message).slice(0,500));process.exitCode=1});
+          NODE
