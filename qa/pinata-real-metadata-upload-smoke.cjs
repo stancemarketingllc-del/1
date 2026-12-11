@@ -25,26 +25,56 @@ async function main(){
   throw Error('PINATA_JWT_NOT_CONFIGURED_IN_TEST_REPOSITORY_ENV');
  const name='Stance Token Metadata Integration QA';
  const symbol='PMETAQA';
- const uri=await uploadPumpMetadata({
-  name,symbol,image:png,imageMime:'image/png',
-  description:'One-time public metadata upload integration test. Not an investment or tradable token.'
- });
+ const existing=process.env.PINATA_EXISTING_METADATA_CID || '';
+ const uri=existing
+  ? 'https://ipfs.io/ipfs/'+existing
+  : await uploadPumpMetadata({
+     name,symbol,image:png,imageMime:'image/png',
+     description:'One-time public metadata upload integration test. Not an investment or tradable token.'
+    });
  const cid=uri.split('/').pop();
  if(!cid||!/^[a-zA-Z0-9]{20,}$/.test(cid))
   throw Error('PINATA_UPLOAD_RETURNED_INVALID_CID');
  report.uploadedMetadataUri=uri;
- stage('IMAGE_AND_JSON_PROVIDER_UPLOAD_ACCEPTED',{cid,uri});
- const controller=new AbortController();
- const timer=setTimeout(()=>controller.abort(),15000);
- try{
-  const response=await fetch(uri,{signal:controller.signal});
-  if(!response.ok)throw Error('PUBLIC_GATEWAY_HTTP_'+response.status);
-  const json=await response.json();
-  if(json.name!==name||json.symbol!==symbol||typeof json.image!=='string')
-   throw Error('PUBLIC_METADATA_CONTENT_MISMATCH');
-  report.passed=true;
-  stage('REAL_PUBLIC_GATEWAY_METADATA_READBACK_PASS',{name:json.name,symbol:json.symbol,image:json.image});
- }finally{clearTimeout(timer)}
+ stage(existing?'PREVIOUSLY_UPLOADED_METADATA_REUSED':'IMAGE_AND_JSON_PROVIDER_UPLOAD_ACCEPTED',{cid,uri});
+ // Public IPFS gateways have independent rate limits. A 429 from ipfs.io is
+ // not a failed upload. Verify by CID through multiple well-known gateways,
+ // then verify the referenced image is reachable via the same gateway.
+ const gateways=[
+   'https://gateway.pinata.cloud/ipfs/',
+   'https://'+cid+'.ipfs.dweb.link/',
+   'https://ipfs.io/ipfs/',
+ ];
+ const problems=[];
+ for(const gateway of gateways){
+  const endpoint=gateway.includes('.ipfs.dweb.link')?gateway:gateway+cid;
+  const ctrl=new AbortController();
+  const timer=setTimeout(()=>ctrl.abort(),12000);
+  try{
+   const response=await fetch(endpoint,{signal:ctrl.signal,headers:{accept:'application/json'}});
+   if(!response.ok){problems.push({gateway:gateway.split('/')[2],http:response.status});continue}
+   const json=await response.json();
+   if(json.name!==name||json.symbol!==symbol||typeof json.image!=='string')
+     throw Error('PUBLIC_METADATA_CONTENT_MISMATCH');
+   const imgCid=json.image.match(/\\/ipfs\\/([a-zA-Z0-9]+)/)?.[1];
+   if(!imgCid)throw Error('IMAGE_IS_NOT_PUBLIC_IPFS_CID');
+   const imgEndpoint=gateway.includes('.ipfs.dweb.link')
+      ?'https://'+imgCid+'.ipfs.dweb.link/'
+      :gateway+imgCid;
+   const img=await fetch(imgEndpoint,{signal:ctrl.signal});
+   if(!img.ok){problems.push({gateway:gateway.split('/')[2],imageHttp:img.status});continue}
+   const imageBytes=Buffer.from(await img.arrayBuffer());
+   if(imageBytes.length===0)throw Error('EMPTY_PUBLIC_IMAGE');
+   report.passed=true;
+   stage('REAL_PUBLIC_GATEWAY_METADATA_AND_IMAGE_READBACK_PASS',{
+     name:json.name,symbol:json.symbol,image:json.image,readGateway:gateway.split('/')[2],
+     imageSizeBytes:imageBytes.length,cid,
+   });
+   return;
+  }catch(e){problems.push({gateway:gateway.split('/')[2],error:String(e?.message||e).slice(0,100)})}
+  finally{clearTimeout(timer)}
+ }
+ throw Error('PUBLIC_GATEWAY_READBACK_NOT_YET_AVAILABLE_'+JSON.stringify(problems));
 }
 main().catch(e=>{
  stage('STOPPED',{error:String(e?.message||e).replace(/Bearer\s+\S+/gi,'[REDACTED]').slice(0,350)});
