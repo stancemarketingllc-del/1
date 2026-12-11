@@ -1,0 +1,110 @@
+name: Raydium CPMM — funded-wallet signed simulation (NO BROADCAST)
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/raydium-cpmm-funded-wallet-preflight.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: raydium-cpmm-funded-wallet-readonly-preflight
+  cancel-in-progress: false
+jobs:
+  simulate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'false'
+      CI: 'true'
+      NODE_ENV: 'test'
+    steps:
+      - name: Checkout pinned direct-DEX QA code
+        uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 9a7bf4b00ba366a20f20aa11e96ff42721546986
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install frozen dependencies
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify exact funded-wallet RAY CPMM swap and signed mainnet simulation — NEVER SUBMIT
+        working-directory: bot/src
+        shell: bash
+        timeout-minutes: 5
+        env:
+          QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+        run: |
+          set -euo pipefail
+          set +x
+          node -r ts-node/register/transpile-only <<'NODE'
+          const {Connection,Keypair,PublicKey,VersionedTransaction}=require('@solana/web3.js');
+          const {Raydium,PoolFetchType}=require('@raydium-io/raydium-sdk-v2');
+          const bs58=require('bs58');
+          const crypto=require('crypto');
+          const RaydiumSwap=require('./RaydiumSwap').default;
+          const {swapConfig}=require('./swapConfig');
+          const wallet='J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb';
+          const mint='4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R';
+          const wsol='So11111111111111111111111111111111111111112';
+          const expectedPool='HcRKPTNnd6av9CUYAPmDZFvxFNdGQQXTxqa7ysYHG12o';
+          const program='CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C';
+          const fmt=e=>String(e?.message||e).replace(/https?:\/\/\S+/g,'[RPC URL hidden]').slice(0,180);
+          (async()=>{
+            if(!process.env.RPC_URL?.startsWith('https://'))throw Error('HTTPS_MAINNET_RPC_REQUIRED');
+            let raw;
+            try{raw=JSON.parse(process.env.QA_WALLET_BACKUP_JSON||'null');}catch{}
+            delete process.env.QA_WALLET_BACKUP_JSON;
+            if(!Array.isArray(raw)||raw.length!==64||raw.some(n=>!Number.isInteger(n)||n<0||n>255))
+              throw Error('QA_WALLET_BACKUP_INVALID');
+            const key=Keypair.fromSecretKey(Uint8Array.from(raw));
+            raw.fill(0);
+            if(key.publicKey.toBase58()!==wallet)throw Error('QA_WALLET_NOT_APPROVED_TEST_WALLET');
+            const conn=new Connection(process.env.RPC_URL,{commitment:'confirmed',disableRetryOnRateLimit:true});
+            const balance=await conn.getBalance(key.publicKey,'finalized');
+            if(balance<30000000)throw Error('QA_WALLET_BELOW_0_03_SOL_RESERVE');
+            if(swapConfig.RAYDIUM_CPMM!==program)throw Error('CPMM_PROGRAM_MISMATCH');
+            const raydium=await Raydium.load({owner:key,connection:conn,cluster:'mainnet',
+              disableFeatureCheck:true,disableLoadToken:true,blockhashCommitment:'confirmed'});
+            const data=(await raydium.api.fetchPoolByMints({mint1:wsol,mint2:mint,type:PoolFetchType.All})).data;
+            const pool=data.find(p=>p.id===expectedPool&&p.programId===program&&
+              [p.mintA?.address,p.mintB?.address].includes(wsol)&&
+              [p.mintA?.address,p.mintB?.address].includes(mint));
+            if(!pool)throw Error('EXPECTED_SOL_RAY_CPMM_POOL_NOT_DISCOVERED');
+            const account=await conn.getAccountInfo(new PublicKey(expectedPool),'confirmed');
+            if(!account?.owner.equals(new PublicKey(program)))throw Error('CPMM_POOL_WRONG_ONCHAIN_OWNER');
+            const swap=new RaydiumSwap(process.env.RPC_URL,bs58.encode(key.secretKey));
+            const tx=await swap.buildTx('buy',0.001,mint,pool,'CPMM',0.02);
+            if(!(tx instanceof VersionedTransaction))throw Error('NOT_VERSIONED_TRANSACTION');
+            if(tx.message.header.numRequiredSignatures!==1||tx.signatures.length!==1||
+              !tx.message.staticAccountKeys[0].equals(key.publicKey))
+              throw Error('UNEXPECTED_SIGNER_OR_PAYER');
+            const pub=crypto.createPublicKey({key:Buffer.concat([
+              Buffer.from('302a300506032b6570032100','hex'),key.publicKey.toBuffer()
+            ]),format:'der',type:'spki'});
+            if(!crypto.verify(null,Buffer.from(tx.message.serialize()),pub,Buffer.from(tx.signatures[0])))
+              throw Error('INVALID_WALLET_SIGNATURE');
+            if(!tx.message.staticAccountKeys.some(p=>p.toBase58()===program))
+              throw Error('CPMM_PROGRAM_MISSING_FROM_BUILT_TRANSACTION');
+            if(tx.serialize().length>1232)throw Error('TRANSACTION_PACKET_TOO_LARGE');
+            const sim=await conn.simulateTransaction(tx,{
+              commitment:'confirmed',sigVerify:true,replaceRecentBlockhash:false});
+            if(!sim.value||sim.value.err!==null)
+              throw Error('FUNDED_WALLET_SIMULATION_FAILED '+JSON.stringify(sim.value?.err||'no result'));
+            console.log('RAYDIUM_CPMM_OWNER_SIMULATION_PASS='+JSON.stringify({
+              poolId:expectedPool,programId:program,wallet,
+              buySol:0.001,slippagePercent:2,
+              walletSolBefore:balance/1e9,txBytes:tx.serialize().length,
+              validWalletSignature:true,simulationUnits:sim.value.unitsConsumed,
+              simulatedSlot:sim.context.slot,simulatedSuccess:true,
+              broadcast:false,spentSol:0
+            }));
+          })().catch(e=>{console.error('RAYDIUM_CPMM_OWNER_SIMULATION_FAIL '+fmt(e));process.exitCode=1});
+          NODE
