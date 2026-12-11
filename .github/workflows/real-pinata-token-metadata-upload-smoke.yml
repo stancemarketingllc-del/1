@@ -1,10 +1,7 @@
 name: REAL Pinata public token metadata upload — NO SOLANA
 on:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/real-pinata-token-metadata-upload-smoke.yml'
-      - 'qa/pinata-real-metadata-upload-smoke.cjs'
+  # Credentials are absent in the test environment; run only after
+  # PINATA_JWT is configured. Never auto-create public test uploads on push.
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,6 +14,7 @@ jobs:
     env:
       PINATA_JWT: ${{ secrets.PINATA_JWT }}
       PINATA_SMOKE_RESULTS: ${{ github.workspace }}/pinata-metadata-results.json
+      TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
       CI: 'true'
       DRY_RUN: 'true'
       JITO_ENABLED: 'false'
