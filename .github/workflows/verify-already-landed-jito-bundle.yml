@@ -1,0 +1,46 @@
+name: Verify already-landed Jito mainnet bundle — READ ONLY
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/verify-already-landed-jito-bundle.yml'
+      - 'qa/verify-jito-landed-bundle-20261211.cjs'
+permissions:
+  contents: read
+jobs:
+  verify-two-finalized-same-slot-transactions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      JITO_VERIFY_OUT: ${{ github.workspace }}/jito-landed-report
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Ensure no key material is passed to read-only verifier
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "${QA_WALLET_BACKUP_JSON:-}"
+          test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
+          node --check qa/verify-jito-landed-bundle-20261211.cjs
+          mkdir -p "$JITO_VERIFY_OUT"
+      - name: Read Solana mainnet receipts and identify one finalized Jito tip at same slot
+        shell: bash
+        run: |
+          set -euo pipefail
+          node qa/verify-jito-landed-bundle-20261211.cjs
+      - name: Preserve verified public bundle and receipt proof
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jito-finalized-bundle-read-only-proof
+          path: ${{ github.workspace }}/jito-landed-report/verified-bundle.json
+          if-no-files-found: warn
+          retention-days: 30
