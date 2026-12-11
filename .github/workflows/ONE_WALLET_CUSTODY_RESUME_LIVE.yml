@@ -1,4 +1,4 @@
-name: Resume existing funded QA wallet — LIVE RAY trade, collect and sweep
+name: Resume funded QA wallet — LIVE buy/sell/collect/sweep
 
 on:
   push:
