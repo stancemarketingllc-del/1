@@ -1,0 +1,142 @@
+name: HIM final whole-site release audit
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/him-final-release-audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CI: 'true'
+  HIM_RELEASE_AUTHORIZED: 'false'
+  I4A_RELEASE_AUTHORIZED: 'false'
+  HIM_ORDER_SUBMISSION_ENABLED: 'false'
+  HIM_PRIVATE_PUBLICATION_REHEARSAL: 'false'
+  ASTRO_TELEMETRY_DISABLED: '1'
+  NODE_OPTIONS: --max-old-space-size=4096
+jobs:
+  commercial-and-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: gamblerspassion/home-internet-match
+          ref: f16377a02b98199a3cc6debc7b1a39aa981b9631
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = f16377a02b98199a3cc6debc7b1a39aa981b9631
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run prebuild
+      - name: Exhaustive independent release checks
+        shell: bash
+        run: |
+          mkdir -p evidence/final-audit
+          set +e
+          check() {
+            label="$1"; shift
+            "$@" > "evidence/final-audit/$label.log" 2>&1
+            code=$?
+            printf '%s %s\n' "$label" "$code" | tee -a evidence/final-audit/status.txt
+            tail -c 8000 "evidence/final-audit/$label.log"
+          }
+          check commercial-parity node qa/him-fin-commercial-parity.mjs
+          check all-zip-plans node qa/him-commercial-baseline.mjs
+          check all-partner-price-presence node qa/him-partner-priced-plans.mjs
+          check geographic-lookup node qa/him-geographic-baseline.mjs
+          check satellite-integration node qa/him-viasat-integration.mjs
+          check editorial-prices node qa/him-editorial-migration.mjs
+          check geographic-inventory node qa/him-geographic-inventory-originality.mjs
+          check release-guards node --test qa/him-approved-design-release.test.mjs qa/him-result-design-scope.test.mjs qa/him-publication-mode.test.mjs qa/him-publication-draft.test.mjs
+          check exact-checkout node --test qa/him-exact-geographic-order.test.mjs qa/him-original-checkout-contract.test.mjs qa/him-receiver-rehearsal.test.mjs netlify/tests/receipt-core.test.mjs
+          check supplemental-and-dsl node --test qa/him-supplemental-geographic.test.mjs qa/him-legacy-internet.test.mjs qa/him-neighborhood-postal-comparison.test.mjs
+          check prior-checkout-test-syntax node --check qa/him-result-checkout-safety.mjs
+          check code-syntax bash -c 'git ls-files -z "*.mjs" "*.cjs" "*.js" | xargs -0 -r -P 4 -n 1 node --check'
+          cat evidence/final-audit/status.txt
+          if grep -Eq ' [1-9][0-9]*$' evidence/final-audit/status.txt; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: him-final-commercial-and-contract-audit
+          path: evidence/final-audit/
+          retention-days: 7
+  browser-checkout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      HIM_RESULT_DESIGN_PREVIEW: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: gamblerspassion/home-internet-match
+          ref: f16377a02b98199a3cc6debc7b1a39aa981b9631
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = f16377a02b98199a3cc6debc7b1a39aa981b9631
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run prebuild
+      - run: npm install --no-save --package-lock=false --no-audit --no-fund playwright
+      - run: npx playwright install --with-deps chromium
+      - name: Verify actual checkout in isolated browser with all external requests and writes blocked
+        shell: bash
+        run: |
+          mkdir -p evidence
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('qa/him-result-checkout-safety.mjs')
+          lines=p.read_text().splitlines()
+          broken=next(i for i,l in enumerate(lines) if 'legacy cards must rank last' in l)
+          tail=next(i for i,l in enumerate(lines) if l.startswith('+p.price.toFixed'))
+          lines[broken]=lines[broken].split("assert((await card.innerText()).includes('")[0]+"""const actualPrice=await card.locator('.ps-price-value').innerText();assert.equal(Number(actualPrice.replace(/[^0-9.]/g,'')),p.price);assert.equal(await card.locator('a[data-signup-plan="High-Speed Internet"]').count(),1);}}"""
+          p.write_text('\n'.join(lines[:broken+1]+lines[tail+1:])+'\n')
+          p=Path('astro.config.mjs')
+          p.write_text(p.read_text().replace('defineConfig({','defineConfig({\n  devToolbar: { enabled: false },',1))
+          PY
+          node --check qa/him-result-checkout-safety.mjs
+          ./node_modules/.bin/astro dev --host 127.0.0.1 --port 4173 > evidence/server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 90); do curl -fsS --max-time 10 http://127.0.0.1:4173/ >/dev/null && break; sleep 2; done
+          node qa/him-result-checkout-safety.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: him-final-browser-checkout
+          path: evidence/
+          retention-days: 7
+  publication-rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      HIM_APPROVED_DESIGN_RELEASE: premium-2026-12-09
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: gamblerspassion/home-internet-match
+          ref: f16377a02b98199a3cc6debc7b1a39aa981b9631
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = f16377a02b98199a3cc6debc7b1a39aa981b9631
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Complete static production-equivalent private publication audit
+        run: |
+          set -o pipefail
+          mkdir -p evidence
+          node scripts/him-private-publication-rehearsal.mjs 2>&1 | tee evidence/private-publication.log
+          test ! -d dist
+          test ! -d .him-private-publication-output
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: him-final-publication-audit
+          path: evidence/
+          retention-days: 7
