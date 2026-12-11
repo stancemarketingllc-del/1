@@ -1,4 +1,4 @@
-name: HIM actual website screenshot review
+name: HIM responsive detail and checkout screenshot review
 on:
   push:
     branches: [main]
@@ -9,7 +9,7 @@ permissions:
 jobs:
   screenshots:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       HIM_RESULT_DESIGN_PREVIEW: 'true'
       HIM_RELEASE_AUTHORIZED: 'false'
@@ -19,10 +19,10 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: gamblerspassion/home-internet-match
-          ref: f16377a02b98199a3cc6debc7b1a39aa981b9631
+          ref: 3644a1b691543033f44dcd4b221bfd85033556d1
           persist-credentials: false
       - name: Verify candidate
-        run: test "$(git rev-parse HEAD)" = f16377a02b98199a3cc6debc7b1a39aa981b9631
+        run: test "$(git rev-parse HEAD)" = 3644a1b691543033f44dcd4b221bfd85033556d1
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -38,7 +38,66 @@ jobs:
           mkdir -p evidence/card-review
           ./node_modules/.bin/astro dev --host 127.0.0.1 --port 4173 > evidence/card-review/server.log 2>&1 &
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:4173/ >/dev/null && break; sleep 2; done
-          node qa/him-card-screenshot-review.mjs
+          cat > qa/him-responsive-detail-review.mjs <<'JS'
+          import {chromium} from 'playwright';
+          import assert from 'node:assert/strict';
+          import {mkdirSync,writeFileSync} from 'node:fs';
+          const out='evidence/card-review',origin='http://127.0.0.1:4173';
+          mkdirSync(out,{recursive:true});
+          const routes=[['home','/'],['zip-results','/zip-results/?zip=45238'],['city','/internet-providers/cincinnati-oh/'],['state','/internet-providers/ohio/'],['zip','/internet-providers/zip/01002/'],['provider','/provider/spectrum/']];
+          const browser=await chromium.launch(),rows=[];
+          const screenshot=(page,name)=>page.screenshot({path:out+'/'+name+'.png',animations:'disabled'});
+          try{
+          for(const [name,path] of routes)for(const [width,height] of [[390,844],[768,1024],[1440,900]]){
+           const row={name,path,width,height},ctx=await browser.newContext({viewport:{width,height},deviceScaleFactor:1});
+           await ctx.route('**/*',r=>r.request().url().startsWith(origin+'/')&&['GET','HEAD'].includes(r.request().method())?r.continue():r.abort());
+           const page=await ctx.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(20000);
+           const dialog=page.locator('.him-detail-dialog');
+           const dimensions=()=>page.evaluate(()=>[...document.querySelectorAll('.him-card-v27,.zip-compare-grid article,.brand-plan-card')].filter(e=>e.getClientRects().length).map(e=>{const r=e.getBoundingClientRect();return [e.dataset.providerSlug||'',Math.round(r.x+scrollX),Math.round(r.y+scrollY),Math.round(r.width),Math.round(r.height)];}));
+           const checkOverflow=async()=>assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Page horizontal overflow');
+           const open=async(trigger,label)=>{
+             await trigger.scrollIntoViewIfNeeded();const before=await dimensions();await trigger.click();await dialog.waitFor({state:'visible'});await page.waitForTimeout(120);
+             assert.deepEqual(await dimensions(),before,'Card layout shifted on '+label);await checkOverflow();
+             assert(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth+1),'Dialog overflow');
+             await screenshot(page,name+'-'+width+'-'+label);return before;
+           };
+           try{
+            const res=await page.goto(origin+path,{waitUntil:'load',timeout:90000});assert.equal(res.status(),200);
+            await dialog.waitFor({state:'attached'});
+            if(name==='zip-results')await page.waitForFunction(()=>document.querySelector('#ps-root')?.dataset.selectedZip==='45238',null,{timeout:45000});
+            await page.evaluate(()=>document.fonts.ready);
+            await checkOverflow();
+            assert.match(await page.locator('meta[name=robots]').getAttribute('content'),/noindex/);
+            const button=page.locator('.him-card-v27 :is(.ps-view-plans,.pc-view-plans-btn):visible').first();
+            if(name!=='provider'){
+             await button.waitFor();await button.scrollIntoViewIfNeeded();
+             await screenshot(page,name+'-'+width+'-closed');
+             const before=await open(button,'plans');
+             const plans=dialog.locator('.him-detail-plan');assert(await plans.count()>0);
+             const links=plans.locator('a[data-signup-plan]');const a=links.first();
+             if(await a.count()){
+              const provider=await a.getAttribute('data-signup-provider'),plan=await a.getAttribute('data-signup-plan'),zip=await a.getAttribute('data-market-zip');
+              assert(provider&&plan);
+              assert(await a.evaluate(e=>e.getBoundingClientRect().height>=44));
+              const detail=dialog.locator('.him-detail-offer summary').first();if(await detail.count()){await detail.click();await checkOverflow();assert.deepEqual(await dimensions(),before,'Expanded offer moved cards');await screenshot(page,name+'-'+width+'-offer-expanded');await detail.click();}
+              await a.click();await page.locator('#signup-modal.open').waitFor();
+              await page.waitForFunction(({provider,plan})=>document.querySelector('#su-provider')?.value===provider&&document.querySelector('#su-plan')?.value===plan,{provider,plan});
+              if(zip)assert.equal(await page.locator('#su-zip').inputValue(),zip);
+              await screenshot(page,name+'-'+width+'-checkout');await page.locator('#su-close').click();await page.locator('#signup-modal.open').waitFor({state:'hidden'});
+              row.order={provider,plan,zip};
+             }else{await page.keyboard.press('Escape');await dialog.waitFor({state:'hidden'});}
+             row.plans='passed';
+            }
+            const terms=page.locator(':is(.pc-offer-terms,.ps-offer-terms,.him-plan-terms)>summary:visible').first();
+            if(await terms.count()){const before=await open(terms,'eligibility');await page.keyboard.press('Escape');await dialog.waitFor({state:'hidden'});assert.deepEqual(await dimensions(),before);row.terms='passed';}
+            assert.deepEqual(errors,[]);row.status='passed';
+           }catch(e){row.status='failed';row.error=String(e);await screenshot(page,name+'-'+width+'-error').catch(()=>{});}
+           finally{row.errors=errors;rows.push(row);console.log('HIM_LAYOUT',JSON.stringify(row));await ctx.close();}
+          }
+          }finally{await browser.close();writeFileSync(out+'/layout-report.json',JSON.stringify(rows,null,2));}
+          assert.equal(rows.filter(x=>x.status==='failed').length,0,'Layout failures; inspect screenshots and report');
+          JS
+          node qa/him-responsive-detail-review.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
