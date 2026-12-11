@@ -1,0 +1,113 @@
+name: Raydium AMM v4 and CPMM mainnet builders (no broadcast)
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/raydium-amm-cpmm-build-proof.yml]
+permissions:
+  contents: read
+jobs:
+  build-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 6f212453441278e807769b0abff14aa2d1ff2f44
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned Raydium V2 library and bot code
+        run: cd bot/src && npm ci --ignore-scripts --no-audit --no-fund
+      - name: Discover real SOL pools and exercise both direct Raydium builders
+        working-directory: bot/src
+        timeout-minutes: 6
+        shell: bash
+        run: |
+          set -euo pipefail
+          node -r ts-node/register/transpile-only <<'NODE'
+          const crypto=require('crypto');
+          const {Connection,Keypair,VersionedTransaction}=require('@solana/web3.js');
+          const {Raydium,PoolFetchType}=require('@raydium-io/raydium-sdk-v2');
+          const bs58=require('bs58');
+          const RaydiumSwap=require('./RaydiumSwap').default;
+          const {swapConfig}=require('./swapConfig');
+          const WSOL='So11111111111111111111111111111111111111112';
+          const tokens=[
+            ['RAY','4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R'],
+            ['USDC','EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'],
+            ['BONK','DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263'],
+            ['USDT','Es9vMFrzaCER3DUD4bo2mW5N16c6pvKcYcTcCT6Qfmv'],
+          ];
+          const types={Standard:'AMM',StandardCpmm:'CPMM'};
+          const safe=(e)=>String(e?.message||e).replace(/https?:\/\/\S+/g,'[URL]').slice(0,155);
+          (async()=>{
+            if(!process.env.RPC_URL)throw Error('NO_CONFIGURED_MAINNET_RPC');
+            const key=Keypair.generate();
+            const conn=new Connection(process.env.RPC_URL,{commitment:'confirmed',disableRetryOnRateLimit:true});
+            const raydium=await Raydium.load({
+              owner:key,connection:conn,cluster:'mainnet',
+              disableFeatureCheck:true,disableLoadToken:true,blockhashCommitment:'confirmed',
+            });
+            const swap=new RaydiumSwap(process.env.RPC_URL,bs58.encode(key.secretKey));
+            const found={AMM:[],CPMM:[]};
+            for(const [symbol,mint] of tokens){
+              try{
+                const all=await raydium.api.fetchPoolByMints({
+                  mint1:WSOL,mint2:mint,type:PoolFetchType.All,
+                });
+                const pools=Array.isArray(all?.data)?all.data:[];
+                console.log('RAYDIUM_POOL_LOOKUP='+JSON.stringify({
+                  symbol,poolCount:pools.length,
+                  types:[...new Set(pools.map(p=>p.type))]}));
+                for(const p of pools){
+                  const type=types[p.type];
+                  if(!type)continue;
+                  if(!(p.mintA?.address===WSOL&&p.mintB?.address===mint) &&
+                     !(p.mintB?.address===WSOL&&p.mintA?.address===mint))continue;
+                  const program=type==='AMM'?swapConfig.RAYDIUM_AMM_V4:swapConfig.RAYDIUM_CPMM;
+                  if(p.programId!==program)continue;
+                  if(found[type].length<6)found[type].push({symbol,mint,pool:p});
+                }
+              }catch(e){console.log('RAYDIUM_POOL_LOOKUP_ERROR '+JSON.stringify({symbol,error:safe(e)}));}
+            }
+            const verifier=crypto.createPublicKey({key:Buffer.concat([
+              Buffer.from('302a300506032b6570032100','hex'),key.publicKey.toBuffer()
+            ]),format:'der',type:'spki'});
+            const summary={};
+            for(const type of ['AMM','CPMM']){
+              let pass=false,attempts=0,last='';
+              for(const {symbol,mint,pool} of found[type]){
+                attempts++;
+                try{
+                  const tx=await swap.buildTx('buy',0.001,mint,pool,type,0.01);
+                  if(!(tx instanceof VersionedTransaction)||tx.signatures.length!==1||
+                     !tx.message.staticAccountKeys[0]?.equals(key.publicKey))
+                    throw Error('UNEXPECTED_V0_SIGNING_LAYOUT');
+                  if(!crypto.verify(null,Buffer.from(tx.message.serialize()),verifier,Buffer.from(tx.signatures[0])))
+                    throw Error('INVALID_V0_SIGNATURE');
+                  const len=tx.serialize().length;
+                  if(len>1232)throw Error('V0_EXCEEDS_PACKET_LIMIT');
+                  console.log('RAYDIUM_MAINNET_BUILDER_PASS='+JSON.stringify({
+                    type,symbol,mint,poolId:pool.id,
+                    bytes:len,instructions:tx.message.compiledInstructions.length,
+                    validEphemeralSignature:true,broadcast:false,spentSOL:0,
+                  }));
+                  pass=true;break;
+                }catch(e){last=safe(e);console.log('RAYDIUM_POOL_BUILDER_REJECTED '+JSON.stringify({type,symbol,poolId:pool.id,error:last}));}
+              }
+              summary[type]={passed:pass,poolCandidates:found[type].length,attempts,lastError:pass?null:last};
+            }
+            console.log('RAYDIUM_AMM_CPMM_PROOF_SUMMARY='+JSON.stringify(summary));
+            if(!summary.AMM.passed||!summary.CPMM.passed)
+              throw Error('RAYDIUM_DIRECT_BUILDERS_NOT_BOTH_PROVEN');
+          })().catch(e=>{console.error('RAYDIUM_DIRECT_PROOF_FAILED '+safe(e));process.exitCode=2});
+          NODE
