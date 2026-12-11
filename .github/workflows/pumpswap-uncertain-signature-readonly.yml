@@ -1,4 +1,4 @@
-name: Verify uncertain PumpSwap buy receipt (READ ONLY)
+name: Check current Solana wallet balance (READ ONLY)
 on:
   push:
     branches: [main]
