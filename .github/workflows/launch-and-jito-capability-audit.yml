@@ -1,0 +1,92 @@
+name: Launch and Jito capability audit — no SOL, no broadcast
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/launch-and-jito-capability-audit.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      CI: 'true'
+      RPC_URL: https://api.mainnet-beta.solana.com
+    steps:
+      - name: Checkout exact corrected source
+        uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 55731d87ba59b1e11178395c6cb0ae6f7326d381
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install source and application lockfile dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd bot
+          npm ci --ignore-scripts --no-audit --no-fund
+          cd src
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Compile both launch implementations and dashboard API
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd bot/src
+          ./node_modules/.bin/tsc --noEmit
+          cd ..
+          ./node_modules/.bin/tsc --noEmit
+          echo 'LAUNCH_CODE_TYPESCRIPT_COMPILATION_PASS'
+      - name: Execute real Jito source against synthetic HTTP engine, no send
+        shell: bash
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = true
+          test -z "${QA_WALLET_BACKUP_JSON:-}"
+          test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --silent \
+            tests/unit/jito-bundle.test.ts \
+            tests/unit/shutdown-lifecycle.test.ts \
+            tests/unit/persistent-wallet-restart.test.ts \
+            tests/unit/legacy-wallet-close-safety.test.ts \
+            tests/unit/wallet-recovery.test.ts \
+            tests/unit/auto-sweep-eligibility.test.ts \
+            tests/unit/auto-sweep-execution.test.ts \
+            tests/unit/spot-route-discovery.test.ts
+      - name: Read-only Jito mainnet block engine tip-account compatibility
+        env:
+          JITO_READ_ONLY_ENDPOINT: https://ny.mainnet.block-engine.jito.wtf/api/v1/getTipAccounts
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          'use strict';
+          const endpoint=process.env.JITO_READ_ONLY_ENDPOINT;
+          const controller=new AbortController();
+          const timer=setTimeout(()=>controller.abort(),12000);
+          (async()=>{
+            const r=await fetch(endpoint,{
+              method:'POST',headers:{'Content-Type':'application/json'},
+              body:JSON.stringify({jsonrpc:'2.0',id:1,method:'getTipAccounts',params:[]}),
+              signal:controller.signal,
+            });
+            if(!r.ok)throw Error('JITO_TIP_READONLY_HTTP_'+r.status);
+            const j=await r.json();
+            if(j.error)throw Error('JITO_TIP_READONLY_RPC_'+JSON.stringify(j.error).slice(0,300));
+            if(!Array.isArray(j.result)||j.result.length<1||
+               j.result.some(a=>typeof a!=='string'||a.length<32||a.length>44))
+              throw Error('JITO_TIP_READONLY_INVALID_RESPONSE');
+            console.log('JITO_MAINNET_READONLY_TIP_ENDPOINT_PASS '+JSON.stringify({
+              endpointHost:new URL(endpoint).host,accountCount:j.result.length,
+              noBundleSubmitted:true,noSigningKeys:true,noSolSpent:true
+            }));
+          })().catch(e=>{console.error('JITO_READONLY_TIP_PROBE_FAILED '+String(e.message).slice(0,280));process.exitCode=1})
+           .finally(()=>clearTimeout(timer));
+          NODE
