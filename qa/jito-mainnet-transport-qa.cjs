@@ -87,6 +87,18 @@ async function run(){
   secret.fill(0);
   if(owner.publicKey.toBase58()!==OWNER)throw Error('OWNER_KEY_MISMATCH');
   const conn=new Connection(rpc,{commitment:'confirmed'});
+  // This QA bundle has already landed on mainnet. Even if the user selects
+  // the old live approval again, block all repeat sends and Jito tips.
+  // Keep the push preflight independently testable without broadcasting.
+  if(live){
+    const previous='oR4hho3gi59aMhg4DwGwXqJKz72KqfHBj7G96ubZgjfrBcK35DeWGae9vQ6EAZ2EQPYFWpYfc7zuDMZ8kHvTCNT';
+    const prior=await conn.getSignatureStatus(previous,{searchTransactionHistory:true});
+    if(prior.value?.confirmationStatus==='confirmed'||prior.value?.confirmationStatus==='finalized')
+      throw Error('JITO_QA_ALREADY_LANDED_DO_NOT_RESUBMIT');
+    // A broken or lagging RPC must NEVER authorize a repeat. This test's
+    // one-time purpose is finished; future tests use fresh workflows.
+    throw Error('JITO_QA_ALREADY_USED_READ_ONLY_VERIFICATION_REQUIRED');
+  }
   // The nonlive mode cannot call any transaction submission, even accidentally.
   if(!live){
     conn.sendTransaction=()=>{throw Error('BROADCAST_FORBIDDEN_IN_PREFLIGHT')};
