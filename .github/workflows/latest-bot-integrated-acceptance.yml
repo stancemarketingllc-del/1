@@ -1,3 +1,4 @@
+# Audit run: current source includes Token-2022 on-mint metadata and burn dashboard integration.
 # Audit acceptance: current branch now includes Token-2022 and classic SPL burn parity.
 # Final regression check includes persisted browser recovery-status scenario.
 # Second acceptance pass includes stable launch recovery IDs and shared PumpPortal mint builder.
