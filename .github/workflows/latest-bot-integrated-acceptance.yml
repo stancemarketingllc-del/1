@@ -1,3 +1,4 @@
+# Reconcile successful Token-2022 transfer-fee signed-preflight functionality against latest source.
 # Audit gate: current code integrates Token-2022 cleanup, on-mint metadata, and exact burn routes.
 # Audit run: Token-2022 metadata manager API and dashboard UX integration.
 # Audit run: current source includes Token-2022 on-mint metadata and burn dashboard integration.
