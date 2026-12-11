@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 16cdb592369c310d57c244daccdf350e498b32c4
+          ref: 07c523181a9b2ab23b010324dc6b4e3981e8024a
           path: bot
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -63,6 +63,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ./node_modules/.bin/playwright test tests/e2e/dashboard-launch-dryrun-safe.spec.ts --project=chromium --reporter=line
+          ./node_modules/.bin/playwright test tests/e2e/dashboard-launch-dryrun-safe.spec.ts tests/e2e/create-token-mint-funding-safe.spec.ts --project=chromium --reporter=line
       - name: Confirm all UI safety acceptance cases passed
         run: echo 'PUMPFUN_DASHBOARD_BROWSER_ACCEPTANCE_PASS_NO_SOL'
