@@ -1,9 +1,6 @@
 name: REAL Pinata public token metadata upload — NO SOLANA
 on:
-  # One-time verification now that the user confirmed credential setup.
-  push:
-    branches: [main]
-    paths: ['.github/workflows/real-pinata-token-metadata-upload-smoke.yml']
+  # Manual-only to avoid repetitive public test uploads or unnecessary gateway requests.
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,8 +12,6 @@ jobs:
       name: ENV
     env:
       PINATA_JWT: ${{ secrets.PINATA_JWT }}
-      # Read back the already uploaded JSON and image; do not consume new file quota.
-      PINATA_EXISTING_METADATA_CID: 'bafkreif7jegtdgenkxvv4xbkk4o35ivy2rqvwuxpa6wqhkupvng6pi3aoi'
       PINATA_SMOKE_RESULTS: ${{ github.workspace }}/pinata-metadata-results.json
       TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
       CI: 'true'
