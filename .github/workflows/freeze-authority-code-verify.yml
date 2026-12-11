@@ -1,0 +1,51 @@
+name: Freeze and Token-2022 dashboard verification — compile only
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/freeze-authority-code-verify.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      DRY_RUN: 'true'
+      CI: 'true'
+      JITO_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 144c1d43681872c8efabafa7a0c3d0d6f41ebdef
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned source and app lockfiles without scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd bot
+          npm ci --ignore-scripts --no-audit --no-fund
+          cd src
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Compile actual freeze helpers and dashboard API
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd bot/src
+          ./node_modules/.bin/tsc --noEmit
+          cd ..
+          ./node_modules/.bin/tsc --noEmit
+          echo 'LEGACY_AND_TOKEN2022_FREEZE_DASHBOARD_CODE_COMPILES'
+      - name: Run existing no-broadcast freeze and launch API tests
+        working-directory: bot
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --silent \
+            tests/unit/solana-keypair.test.ts \
+            tests/unit/pump-metadata-pinata.test.ts \
+            tests/unit/custody-crash-boundaries.test.ts
