@@ -7,8 +7,9 @@ const {createRequire}=require('module');
 const req=createRequire(path.resolve('bot/src/package.json'));
 const {Connection,Keypair,TransactionMessage,VersionedTransaction,PublicKey}=req('@solana/web3.js');
 const {TOKEN_2022_PROGRAM_ID,getMint,getAccount,getTokenMetadata,getMetadataPointerState,
- getAssociatedTokenAddressSync}=req('@solana/spl-token');
+ getAssociatedTokenAddressSync,getTransferFeeConfig}=req('@solana/spl-token');
 const {buildToken2022MintWithMetadata}=req('./launch/token2022Metadata');
+const feeSelection={basisPoints:150,maximumFeeBaseUnits:'10000'};
 const EXPECTED_OWNER='J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb';
 const MAINNET='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
 const fields={name:'Stance Token2022 Builder QA',symbol:'T22BQA',
@@ -47,7 +48,7 @@ async function main(){
  if(existing)throw Error('REUSED_TEST_MINT');
  if(ownerBalance<12000000)throw Error('FUNDED_QA_OWNER_INSUFFICIENT_SOL');
  const build=await buildToken2022MintWithMetadata(
-  owner,mint,conn,1000,6,fields,
+  owner,mint,conn,1000,6,fields,feeSelection,
  );
  step('SIGNED_BOT_BUILDER_PASS',{
   mint:mint.publicKey.toBase58(),
@@ -90,11 +91,14 @@ async function main(){
  const fakeConn=fake();
  const mintState=await getMint(fakeConn,mint.publicKey,'confirmed',TOKEN_2022_PROGRAM_ID);
  const ptr=getMetadataPointerState(mintState);
+ const fee=getTransferFeeConfig(mintState);
  const metadata=await getTokenMetadata(fakeConn,mint.publicKey,'confirmed',TOKEN_2022_PROGRAM_ID);
  const tokens=await getAccount(fakeConn,build.ownerTokenAccount,'confirmed',TOKEN_2022_PROGRAM_ID);
  if(!ptr?.metadataAddress?.equals(mint.publicKey)||!metadata||
   metadata.name!==fields.name||metadata.symbol!==fields.symbol||metadata.uri!==fields.uri||
-  mintState.supply!==1000000000n||tokens.amount!==1000000000n)
+  mintState.supply!==1000000000n||tokens.amount!==1000000000n||
+  !fee||fee.transferFeeConfigAuthority?.toBase58()!==EXPECTED_OWNER||
+  fee.withdrawWithheldAuthority?.toBase58()!==EXPECTED_OWNER)
   throw Error('SIMULATED_ONCHAIN_FIELDS_OR_SUPPLY_MISMATCH');
  report.passed=true;
  step('REAL_SIGNED_MAINNET_SIMULATION_PASS',{
@@ -102,6 +106,9 @@ async function main(){
   supply:mintState.supply.toString(),ataBalance:tokens.amount.toString(),
   metadataPointer:ptr.metadataAddress.toBase58(),name:metadata.name,
   symbol:metadata.symbol,uri:metadata.uri,
+  transferFeeExtensionVerified:true,
+  transferFeeBasisPoints:fee.newerTransferFee.transferFeeBasisPoints,
+  maximumFeeBaseUnits:fee.newerTransferFee.maximumFee.toString(),
   computeUnits:response.value.unitsConsumed,noBroadcast:true,
  });
 }
