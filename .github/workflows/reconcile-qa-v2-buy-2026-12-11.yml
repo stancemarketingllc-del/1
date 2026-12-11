@@ -1,0 +1,72 @@
+name: Reconcile second custody test and RAY swap — READ ONLY
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/reconcile-qa-v2-buy-2026-12-11.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    environment:
+      name: ENV
+    timeout-minutes: 7
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+    steps:
+      - name: Inspect existing signed receipt and wallet balances without broadcasting
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          'use strict';
+          const url=process.env.RPC_URL;
+          if (!/^https:\/\//.test(url||'')) throw Error('MISSING_SECURE_RPC');
+          const owner='J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb';
+          const child='595EPQo2rSaz4YdCTz9tV1L3dhqjjT8sBXXRtJEiukjw';
+          const buy='3pZpCvY4uJGu8vZkfimrxWbc4BMbayrZjLKjnWPLFBWMGeTCfLtKiMLMZspWjDsFAFeK5QMd4oouqcnCsbb7KYWm';
+          const fund='3HxieD8RJTjhh8hdha3cVQbd9oYKehF1qZUQcVjiHWXJYVoFVPcVPEiev9CgCaK6RTaqmts7C4UndnxjxWYWBHnW';
+          const fee='wzMnFTdnrxv1haYxvPbyUmMAg2BkWZeJFYqFj4ALPR52bKLS8hFfUbHFcDytzAqzJy3V4zUNBHgev6DJ8ZhPwdH';
+          let idx=0;
+          const rpc=async (method,params)=>{
+            const reply=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},
+              body:JSON.stringify({jsonrpc:'2.0',id:++idx,method,params}),
+              signal:AbortSignal.timeout(18000)});
+            if (!reply.ok) throw Error(method+'_HTTP_'+reply.status);
+            const j=await reply.json();
+            if (j.error) throw Error(method+'_RPC_ERROR_'+JSON.stringify(j.error).slice(0,300));
+            return j.result;
+          };
+          (async()=>{
+            const [statuses,buyTx,fundTx,feeTx,ownerBal,childBal,history,classic,t22,current]=await Promise.all([
+              rpc('getSignatureStatuses',[[buy,fund,fee],{searchTransactionHistory:true}]),
+              rpc('getTransaction',[buy,{encoding:'jsonParsed',commitment:'finalized',maxSupportedTransactionVersion:0}]),
+              rpc('getTransaction',[fund,{encoding:'jsonParsed',commitment:'finalized',maxSupportedTransactionVersion:0}]),
+              rpc('getTransaction',[fee,{encoding:'jsonParsed',commitment:'finalized',maxSupportedTransactionVersion:0}]),
+              rpc('getBalance',[owner,{commitment:'finalized'}]),
+              rpc('getBalance',[child,{commitment:'finalized'}]),
+              rpc('getSignaturesForAddress',[child,{limit:15,commitment:'finalized'}]),
+              rpc('getTokenAccountsByOwner',[child,{programId:'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'},{encoding:'jsonParsed',commitment:'finalized'}]),
+              rpc('getTokenAccountsByOwner',[child,{programId:'TokenzQdBNbLqP5VEhdkAS6EPF1J6aQDLhrB9S6NA'},{encoding:'jsonParsed',commitment:'finalized'}]),
+              rpc('getBlockHeight',[{commitment:'finalized'}])
+            ]);
+            const txInfo=x=>x?{slot:x.slot,err:x.meta?.err,feeLamports:x.meta?.fee,
+              logs:(x.meta?.logMessages||[]).slice(-17),
+              preBalances:x.meta?.preBalances?.slice(0,5),
+              postBalances:x.meta?.postBalances?.slice(0,5),
+              preTokenBalances:x.meta?.preTokenBalances?.map(t=>({mint:t.mint,owner:t.owner,units:t.uiTokenAmount?.amount})),
+              postTokenBalances:x.meta?.postTokenBalances?.map(t=>({mint:t.mint,owner:t.owner,units:t.uiTokenAmount?.amount}))
+             }:null;
+            const list=r=>r.value.map(z=>({account:z.pubkey,mint:z.account?.data?.parsed?.info?.mint,
+                units:z.account?.data?.parsed?.info?.tokenAmount?.amount,
+                decimals:z.account?.data?.parsed?.info?.tokenAmount?.decimals}));
+            console.log('QA_V2_RECONCILE '+JSON.stringify({
+              owner,child,buy,statuses:statuses.value,blockHeight:current,
+              ownerLamports:ownerBal.value,childLamports:childBal.value,
+              childHistory:history.map(x=>({sig:x.signature,slot:x.slot,err:x.err})),
+              classicTokenAccounts:list(classic),token2022Accounts:list(t22),
+              buyTx:txInfo(buyTx),fundTx:txInfo(fundTx),platformFeeTx:txInfo(feeTx)
+            }));
+            console.log('QA_V2_NO_BROADCAST_PASS');
+          })().catch(e=>{console.error('QA_V2_RECONCILE_ERROR '+String(e.message).slice(0,280));process.exitCode=1});
+          NODE
