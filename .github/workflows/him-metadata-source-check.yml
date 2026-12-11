@@ -14,14 +14,14 @@ env:
 jobs:
   metadata:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
           repository: gamblerspassion/home-internet-match
-          ref: 113994f65f0be3a5b616a19ecb60fd5a3765ca63
+          ref: 616f48445bc7bd5bc8d9ee0eae4768581f4cfb7c
           persist-credentials: false
-      - run: test "$(git rev-parse HEAD)" = 113994f65f0be3a5b616a19ecb60fd5a3765ca63
+      - run: test "$(git rev-parse HEAD)" = 616f48445bc7bd5bc8d9ee0eae4768581f4cfb7c
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -40,4 +40,7 @@ jobs:
           samples.push(...paths.filter(p=>/^(\/internet-for\/|\/internet-types\/|\/switch\/|\/deals\/|\/provider\/[^/]+$|\/blog\/[^/]+$)/.test(p)&&getSeoDisposition(p)?.decision==='INDEX').filter(p=>!samples.includes(p)).slice(0,100));samples.push(...['/switch','/compare','/wireless-internet','/high-speed-internet','/fastest-internet','/affordable-internet','/bill-analyzer','/speed-test','/check-availability','/no-contract-internet','/internet-types','/internet-providers'].filter(p=>!samples.includes(p)));samples.push(...['/low-income-internet','/providers','/resources','/home-internet','/best-internet','/broadband-internet','/internet-for','/quiz','/bill-shock','/coverage-map','/internet-affordability-index','/internet-monopoly-report','/get-connected','/blog'].filter(p=>!samples.includes(p)));const comparison=paths.filter(p=>['comparison','historical-comparison'].includes(getSeoDisposition(p)?.family)&&getSeoDisposition(p)?.decision==='INDEX');samples.push(...comparison.slice(0,5));const z=paths.find(p=>getSeoDisposition(p)?.family==='zip'&&getSeoDisposition(p)?.decision==='INDEX');if(z)samples.push(z);
           for(const f of ['provider-city','provider-state','neighborhood']){const p=paths.find(p=>getSeoDisposition(p)?.family===f&&getSeoDisposition(p)?.decision==='INDEX');if(p)samples.push(p);}
           const seenTitles=new Map(),seenDescriptions=new Map();let checked=0;for(const path of new Set(samples)){if(!paths.includes(path)){console.log('SKIP not renderable '+path);continue;}const m=meta(path);const f=getSeoDisposition(path)?.family;if(getSeoDisposition(path)?.decision==='INDEX'){assert(!seenTitles.has(m.title),'Duplicate title '+path+' and '+seenTitles.get(m.title));assert(!seenDescriptions.has(m.description),'Duplicate description '+path+' and '+seenDescriptions.get(m.description));seenTitles.set(m.title,path);seenDescriptions.set(m.description,path);}checked++;console.log('META '+JSON.stringify({path,family:f,...m,titleChars:m.title.length,descriptionChars:m.description.length}));if(['city','zip','state','neighborhood','provider-city','provider-state'].includes(f)){const market=getTemplateMarket(path);if(market){const rows=['city','zip','neighborhood'].includes(f)?[...market.providers,...getSupplementalMarket(market.zipCodes)]:market.providers;const h=strongest(rows,{local:true});if(h.entry)assert(m.title.endsWith(dollars(h.entry.monthlyPrice)),path+' wrong price');assert(!/\bUp to\b/i.test(m.title),path+' speed-led title');}}}
+          const maps=[new Map(),new Map()];const lengths={title:0,description:0};let count=0;
+          for(const path of paths){if(getSeoDisposition(path)?.decision!=='INDEX')continue;const m=meta(path);count++;for(const [i,k] of ['title','description'].entries()){const a=maps[i].get(m[k])??[];a.push(path);maps[i].set(m[k],a);if(m[k].length>(i?155:65))lengths[k]++;}}
+          console.log('ALL_METADATA '+JSON.stringify({count,lengths,duplicateTitles:[...maps[0]].filter(([,v])=>v.length>1),duplicateDescriptions:[...maps[1]].filter(([,v])=>v.length>1)}));
           JS
