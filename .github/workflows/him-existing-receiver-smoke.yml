@@ -1,0 +1,46 @@
+name: HIM existing receiver synthetic smoke
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/him-existing-receiver-smoke.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  synthetic-contact:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: gamblerspassion/home-internet-match
+          ref: 4da5f552b983af1fa5522378a7669c203ffede2e
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: One explicitly marked synthetic contact receipt (no identity or customer data)
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {prepareLead,createLeadReference} from './src/lib/client/lead-payload.mjs';
+          import {mapHimLead,sendToHimSheet,HIM_LEAD_WEBHOOK_URL} from './netlify/lib/him-fin-sheet.mjs';
+          const endpoint=new URL(HIM_LEAD_WEBHOOK_URL);
+          assert.equal(endpoint.origin,'https://script.google.com');
+          assert(/^\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(endpoint.pathname));
+          const reference=createLeadReference('contact');
+          const payload=prepareLead({form_type:'contact',order_ref:reference,first_name:'HIM SYNTHETIC QA',email:'him-release-test@example.test',subject:'HIM RELEASE TEST ONLY - DO NOT CONTACT',message:'Synthetic technical verification of the existing independent HIM receiver. No real customer. Do not contact or process as an order.',adult_confirmed:'true',consent_version:'synthetic-release-test'},'https://homeinternetmatch.com/contact/');
+          assert(payload);const lead=mapHimLead(payload,{});
+          assert(!lead.ssn&&!lead.dob);assert.equal(lead.source,'HomeInternetMatch');
+          let evidence;
+          const receipt=await sendToHimSheet(lead,{fetcher:async(url,options)=>{
+            assert.equal(url,HIM_LEAD_WEBHOOK_URL);assert.equal(options.method,'POST');
+            const response=await fetch(url,options);
+            try{const ack=await response.clone().json();evidence={http:response.status,status:ack.status,version:ack.version,referenceMatches:ack.order_ref===reference,sheet_saved:ack.sheet_saved,sheet_row_valid:Number.isInteger(ack.sheet_row)&&ack.sheet_row>=2,internal_email_status:ack.internal_email_status,customer_email_status:ack.customer_email_status,source:ack.source};}catch{evidence={http:response.status,unparseable:true};}
+            return response;
+          }});
+          console.log('HIM_RECEIPT_EVIDENCE '+JSON.stringify({reference,receipt:receipt.status,...evidence}));
+          assert.equal(receipt.status,'acknowledged');assert.equal(receipt.order_ref,reference);
+          assert.equal(evidence.customer_email_status,'disabled');
+          assert(['accepted','sent','delivered'].includes(evidence.internal_email_status),'Internal notification not confirmed by receiver');
+          JS
