@@ -1,7 +1,9 @@
 name: REAL Pinata public token metadata upload — NO SOLANA
 on:
-  # Credentials are absent in the test environment; run only after
-  # PINATA_JWT is configured. Never auto-create public test uploads on push.
+  # One-time verification now that the user confirmed credential setup.
+  push:
+    branches: [main]
+    paths: ['.github/workflows/real-pinata-token-metadata-upload-smoke.yml']
   workflow_dispatch:
 permissions:
   contents: read
