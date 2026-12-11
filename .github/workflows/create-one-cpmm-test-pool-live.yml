@@ -24,6 +24,8 @@ jobs:
   read-only-preflight:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
+    outputs:
+      funded: ${{ steps.pool_budget.outputs.funded }}
     environment:
       name: ENV
     env:
@@ -65,6 +67,21 @@ jobs:
           mkdir -p "$CPMM_QA_OUT"
           node -r ./bot/src/node_modules/ts-node/register/transpile-only \
             qa/create-one-cpmm-pool-live.cjs --preflight
+      - name: Check 0.28 SOL minimum before enabling any live deployment
+        id: pool_budget
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE' >> "$GITHUB_OUTPUT"
+          const fs=require('fs');
+          const j=JSON.parse(fs.readFileSync(process.env.CPMM_QA_OUT+'/public-results.json','utf8'));
+          const x=j.stages.find(v=>v.name==='READ_ONLY_VERIFIED');
+          if(!x||!Number.isSafeInteger(x.adminBalanceLamports))throw Error('POOL_BUDGET_REPORT_INVALID');
+          console.log('funded='+(x.sufficientFunds?'true':'false'));
+          NODE
+          if [ "$(grep '^funded=' "$GITHUB_OUTPUT" | tail -1)" = 'funded=false' ]; then
+            echo 'CPMM_LIVE_POOL_BUDGET_BLOCKED: fund owner wallet to at least 0.28 SOL before approving a real, nonrefundable pool creation.'
+          fi
       - name: Save only read-only budget and mainnet preflight facts
         if: always()
         uses: actions/upload-artifact@v4
@@ -75,7 +92,7 @@ jobs:
           retention-days: 7
   one-real-pool:
     needs: read-only-preflight
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.approval == 'AUTHORIZE_ONE_REAL_CPMM_POOL_WITH_NONREFUNDABLE_FEE' && github.run_attempt == 1 }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.approval == 'AUTHORIZE_ONE_REAL_CPMM_POOL_WITH_NONREFUNDABLE_FEE' && github.run_attempt == 1 && needs.read-only-preflight.outputs.funded == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment:
