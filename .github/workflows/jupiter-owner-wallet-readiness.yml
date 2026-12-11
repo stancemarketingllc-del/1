@@ -36,6 +36,51 @@ jobs:
           if [ -z "${RPC_URL:-}" ]; then echo "RPC_URL=https://solana-rpc.publicnode.com" >> "$GITHUB_ENV"; fi
       - name: Install transaction library only
         run: cd target/src && npm ci --ignore-scripts --no-fund --no-audit
+      - name: Reconcile original live-buy signature and wallet balances (read-only, never submit)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd target/src
+          node <<'NODE'
+          const {Connection,PublicKey}=require('@solana/web3.js');
+          const signature='4cBLdJc92FYSHTtWFph5RivHRyY7QedNNF9EFkJwZyPRdcbPY7r898tahnuqrYqqDjsb9L4SmcqMxaFK527VVPyR';
+          const wallet=new PublicKey('J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb');
+          const mint=new PublicKey('J8xJDFv4WL4JaFqWqiEwmE5NY44mYcCH7ZxjxmeJJXbU');
+          const rpc=new Connection(process.env.RPC_URL||'https://solana-rpc.publicnode.com',{commitment:'finalized',disableRetryOnRateLimit:true});
+          async function check(label,callback){
+            try{console.log(label+'='+JSON.stringify(await callback()))}
+            catch(e){console.log(label+'='+JSON.stringify({error:e&&e.message?String(e.message).slice(0,80):'RPC_READ_FAILED'}))}
+          }
+          (async()=>{
+            await check('QA_ORIGINAL_TX_STATUS',async()=>{
+              const response=await rpc.getSignatureStatuses([signature],{searchTransactionHistory:true});
+              const entry=response.value[0];
+              return {signature,status:entry===null?'not-found':entry.confirmationStatus,
+                slot:entry?.slot??null,error:entry?.err??null};
+            });
+            await check('QA_ORIGINAL_TX_RECEIPT',async()=>{
+              const tx=await rpc.getTransaction(signature,{commitment:'finalized',maxSupportedTransactionVersion:0});
+              if(!tx)return {signature,found:false};
+              return {signature,found:true,slot:tx.slot,error:tx.meta?.err??null,
+                networkFeeLamports:tx.meta?.fee??null,
+                preOwnerLamports:tx.meta?.preBalances?.[0]??null,
+                postOwnerLamports:tx.meta?.postBalances?.[0]??null,
+                tokenBefore:tx.meta?.preTokenBalances?.filter(x=>x.mint===mint.toBase58()&&x.owner===wallet.toBase58()).map(x=>x.uiTokenAmount.amount)??[],
+                tokenAfter:tx.meta?.postTokenBalances?.filter(x=>x.mint===mint.toBase58()&&x.owner===wallet.toBase58()).map(x=>x.uiTokenAmount.amount)??[]};
+            });
+            await check('QA_OWNER_WALLET_HISTORY',async()=>{
+              const [lamports,history,accounts]=await Promise.all([
+                rpc.getBalance(wallet,'finalized'),
+                rpc.getSignaturesForAddress(wallet,{limit:3},'finalized'),
+                rpc.getParsedTokenAccountsByOwner(wallet,{mint},'finalized'),
+              ]);
+              return {lamports,sol:lamports/1e9,
+                newest:history.map(x=>({signature:x.signature,slot:x.slot,err:x.err})),
+                targetTokenAccounts:accounts.value.map(x=>({address:x.pubkey.toBase58(),
+                  amount:x.account.data.parsed.info.tokenAmount.amount}))};
+            });
+          })().catch(()=>{console.error('QA_ORIGINAL_READONLY_RPC_FAILED');process.exitCode=1});
+          NODE
       - name: Funded wallet · live Jupiter multi-hop route review · nonbroadcast simulation
         run: |
           cp scripts/jupiter-owner-wallet-mainnet-readiness.cjs target/src/qa-pilot-readiness.cjs
