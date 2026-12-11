@@ -6,7 +6,11 @@ on:
       approval:
         description: 'REAL SOL: authorize one new wallet, max 0.010 SOL gross funding, one buy/sell, collect and sweep. Enter RUN_ONE_WALLET_CUSTODY_QA'
         required: true
-        type: string
+        type: choice
+        options:
+          - NOT_AUTHORIZED
+          - RUN_ONE_WALLET_CUSTODY_QA
+        default: NOT_AUTHORIZED
 
 permissions:
   contents: read
@@ -17,10 +21,19 @@ concurrency:
 
 jobs:
   preflight:
-    if: ${{ inputs.approval == 'RUN_ONE_WALLET_CUSTODY_QA' && github.run_number == 2 && github.run_attempt == 1 }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.run_number == 3 && github.run_attempt == 1 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
+      - name: Validate explicit live-trading authorization
+        env:
+          LIVE_APPROVAL: ${{ inputs.approval }}
+        run: |
+          if [ "$LIVE_APPROVAL" != 'RUN_ONE_WALLET_CUSTODY_QA' ]; then
+            echo '::error::Select RUN_ONE_WALLET_CUSTODY_QA in the approval dropdown before starting the live custody test.'
+            exit 1
+          fi
+          echo 'Live custody authorization recognized; no funds spent during validation.'
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
@@ -307,7 +320,7 @@ jobs:
           echo 'QA_HARNESS_SYNTAX_PASS_NO_BROADCAST'
   live-custody:
     needs: preflight
-    if: ${{ inputs.approval == 'RUN_ONE_WALLET_CUSTODY_QA' && github.run_number == 2 && github.run_attempt == 1 }}
+    if: ${{ inputs.approval == 'RUN_ONE_WALLET_CUSTODY_QA' && github.run_number == 3 && github.run_attempt == 1 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     environment:
@@ -316,6 +329,7 @@ jobs:
       RPC_URL: ${{ secrets.RPC_URL }}
       DRY_RUN: 'false'
       JITO_ENABLED: 'false'
+      DIST_JITTER_PERCENT: '0'
       CI: 'true'
       CUSTODY_QA_APPROVAL: ${{ inputs.approval }}
       QA_CUSTODY_OUTPUT_DIR: ${{ github.workspace }}/one-wallet-qa-records
