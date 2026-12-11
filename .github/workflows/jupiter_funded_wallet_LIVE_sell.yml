@@ -1,0 +1,64 @@
+name: Jupiter LIVE — sell purchased 991.880119 tokens to SOL
+on:
+  workflow_dispatch:
+    inputs:
+      approval:
+        description: 'To sell the 991.880119 purchased test tokens, type SELL_991.880119_TOKENS'
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: funded-wallet-jupiter-owner-qa-2026-12-11-sell
+  cancel-in-progress: false
+jobs:
+  live-sell:
+    # Exactly one manually authorized run; do not allow re-runs to
+    # resubmit a signed transaction after an unknown provider response.
+    if: ${{ inputs.approval == 'SELL_991.880119_TOKENS' && github.run_number == 1 && github.run_attempt == 1 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment:
+      name: ENV
+    env:
+      DRY_RUN: 'false'
+      RPC_URL: ${{ secrets.RPC_URL }}
+      JUPITER_API_KEY: ${{ secrets.JUPITER_API_KEY }}
+    steps:
+      - name: Checkout exact QA sell code (Render production remains unchanged)
+        uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 6f212453441278e807769b0abff14aa2d1ff2f44
+          path: bot
+          persist-credentials: false
+      - name: Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned trading dependencies without install scripts
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Sell only the purchased 991.880119 tokens; verify finalized SOL return
+        shell: bash
+        env:
+          QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          if [[ -z "${QA_WALLET_BACKUP_JSON:-}" ]]; then
+            echo 'SELL_SETUP_ERROR: wallet signing backup secret absent in GitHub environment ENV'
+            exit 2
+          fi
+          if [[ -z "${RPC_URL:-}" ]]; then
+            echo 'SELL_SETUP_ERROR: configured RPC URL missing'
+            exit 2
+          fi
+          export QA_WALLET_BACKUP_PATH="$RUNNER_TEMP/owner-existing-wallet-sell.json"
+          printf '%s' "$QA_WALLET_BACKUP_JSON" > "$QA_WALLET_BACKUP_PATH"
+          unset QA_WALLET_BACKUP_JSON
+          trap 'rm -f "$QA_WALLET_BACKUP_PATH"' EXIT
+          export JUPITER_SPOT_PERSISTENT_JOURNAL_DIR="$RUNNER_TEMP/jupiter-owner-sell-once-journal"
+          cd bot/src
+          node -r ts-node/register/transpile-only jupiterOwnerFundedQaSell.ts --broadcast
