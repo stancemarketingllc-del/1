@@ -1,0 +1,65 @@
+name: Dashboard launch safety and dry-run regression — NO BROADCAST
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/dashboard-launch-safety-regression-2026-12-11.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  dashboard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      NODE_ENV: 'test'
+      RPC_URL: 'https://api.mainnet-beta.solana.com'
+      SESSION_DIR: '/tmp/stance-dashboard-safe-sessions'
+      CUSTODY_JOURNAL_DIR: '/tmp/stance-dashboard-safe-custody'
+      TRADE_JOURNAL_DIR: '/tmp/stance-dashboard-safe-trades'
+      SESSION_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000001'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 6b76db8cd982d9af5b78f83641570cbe7482ed74
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install app and exact trading SDK lockfiles
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd bot
+          npm ci --ignore-scripts --no-audit --no-fund
+          cd src
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Typecheck actual dashboard and bot
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd bot
+          ./node_modules/.bin/tsc --noEmit
+          cd src
+          ./node_modules/.bin/tsc --noEmit
+      - name: Test unsafe mutation retry prevention and metadata uploader
+        working-directory: bot
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/jest --config jest.config.js --runInBand \
+            tests/unit/dashboard-launch-request-safety.test.ts \
+            tests/unit/pump-metadata-pinata.test.ts
+      - name: API integration — dry run cannot create or start trading session
+        working-directory: bot
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/playwright test tests/integration/full-capability.test.ts \
+            --project=api --grep 'FC-3:' --reporter=line
+      - name: Public test outcome marker
+        run: echo 'DASHBOARD_LAUNCH_SAFETY_REGRESSION_PASS_NO_BROADCAST'
