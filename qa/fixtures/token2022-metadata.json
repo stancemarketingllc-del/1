@@ -1,0 +1,16 @@
+{
+  "name": "Stance Solana Metadata QA v2",
+  "symbol": "SMDQA",
+  "description": "Temporary test token used to verify Solana Token-2022 metadata pointer, on-mint metadata storage, name updates, and update-authority revocation on mainnet. Zero minted supply; not for trading.",
+  "image": "https://raw.githubusercontent.com/stancemarketingllc-del/1/main/qa/fixtures/token2022-metadata.svg",
+  "attributes": [
+    {
+      "trait_type": "Test",
+      "value": "Token-2022 Metadata"
+    },
+    {
+      "trait_type": "Supply",
+      "value": "0"
+    }
+  ]
+}
