@@ -1,0 +1,9 @@
+{
+  "name": "Stance Pump Launch QA 2026",
+  "symbol": "SPQA26",
+  "description": "Temporary production-acceptance test token. Created to verify Solana Pump.fun launch transactions using an operator-owned QA wallet. Not an investment or promotion.",
+  "image": "https://raw.githubusercontent.com/stancemarketingllc-del/1/main/qa/fixtures/token2022-metadata.svg",
+  "website": "",
+  "twitter": "",
+  "telegram": ""
+}
