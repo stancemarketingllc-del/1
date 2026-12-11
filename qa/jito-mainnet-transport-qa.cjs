@@ -161,8 +161,8 @@ async function run(){
   let receipts;
   for(let i=0;i<25;i++){
     receipts=await Promise.all(signatures.map(signature=>
-      conn.getTransaction(signature,{
-        commitment:'finalized',maxSupportedTransactionVersion:0,encoding:'jsonParsed'
+      conn.getParsedTransaction(signature,{
+        commitment:'finalized',maxSupportedTransactionVersion:0
       })
     ));
     if(receipts.every(x=>x&&x.meta&&!x.meta.err))break;
