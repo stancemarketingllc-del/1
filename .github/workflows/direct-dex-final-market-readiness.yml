@@ -10,8 +10,10 @@ jobs:
   read-only-market-check:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    environment:
+      name: ENV
     env:
-      RPC_URL: https://solana-rpc.publicnode.com
+      RPC_URL: ${{ secrets.RPC_URL }}
       DRY_RUN: 'true'
     steps:
       - uses: actions/checkout@v4
