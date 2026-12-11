@@ -22,9 +22,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: gamblerspassion/home-internet-match
-          ref: 87a347ec501dc6820542fda5afecea7657fc28d4
+          ref: cff31f195d49fdc5cca0ec441b5f2773544830bb
           persist-credentials: false
-      - run: test "$(git rev-parse HEAD)" = 87a347ec501dc6820542fda5afecea7657fc28d4
+      - run: test "$(git rev-parse HEAD)" = cff31f195d49fdc5cca0ec441b5f2773544830bb
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -72,9 +72,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: gamblerspassion/home-internet-match
-          ref: 87a347ec501dc6820542fda5afecea7657fc28d4
+          ref: cff31f195d49fdc5cca0ec441b5f2773544830bb
           persist-credentials: false
-      - run: test "$(git rev-parse HEAD)" = 87a347ec501dc6820542fda5afecea7657fc28d4
+      - run: test "$(git rev-parse HEAD)" = cff31f195d49fdc5cca0ec441b5f2773544830bb
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -113,14 +113,28 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: gamblerspassion/home-internet-match
-          ref: 87a347ec501dc6820542fda5afecea7657fc28d4
+          ref: cff31f195d49fdc5cca0ec441b5f2773544830bb
           persist-credentials: false
-      - run: test "$(git rev-parse HEAD)" = 87a347ec501dc6820542fda5afecea7657fc28d4
+      - run: test "$(git rev-parse HEAD)" = cff31f195d49fdc5cca0ec441b5f2773544830bb
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
       - run: npm ci --no-audit --no-fund
+      - name: Compile-check all Astro templates
+        run: |
+          mkdir -p evidence
+          set -o pipefail
+          node --input-type=module <<'JS' | tee evidence/astro-compiler-audit.log
+          import {transform} from '@astrojs/compiler';
+          import {transform as esbuild} from 'esbuild';
+          import {readdirSync,readFileSync} from 'node:fs';
+          import {join} from 'node:path';
+          const walk=p=>readdirSync(p,{withFileTypes:true}).flatMap(e=>e.isDirectory()?walk(join(p,e.name)):[join(p,e.name)]);
+          const files=walk('src').filter(p=>p.endsWith('.astro'));const errors=[];
+          for(const file of files){try{const result=await transform(readFileSync(file,'utf8'),{filename:file});const bad=result.diagnostics.filter(d=>d.severity===1);if(bad.length)throw Error(JSON.stringify(bad));await esbuild(result.code,{loader:'ts',sourcefile:file});}catch(e){errors.push({file,error:String(e)});}}
+          console.log(JSON.stringify({templates:files.length,errors},null,2));if(errors.length)process.exitCode=1;
+          JS
       - name: Complete static production-equivalent private publication audit
         run: |
           set -o pipefail
