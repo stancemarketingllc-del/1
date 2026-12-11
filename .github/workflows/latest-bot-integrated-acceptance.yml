@@ -1,0 +1,116 @@
+name: Latest bot branch — integrated no-broadcast acceptance
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/latest-bot-integrated-acceptance.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: latest-bot-integrated-acceptance
+  cancel-in-progress: true
+jobs:
+  current-source-and-unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      PINATA_JWT: ''
+      RPC_URL: 'https://api.mainnet-beta.solana.com'
+      SESSION_DIR: '/tmp/current-bot-sessions'
+      RECOVERY_DIR: '/tmp/current-bot-recovery'
+      TRADE_JOURNAL_DIR: '/tmp/current-bot-trades'
+      CUSTODY_JOURNAL_DIR: '/tmp/current-bot-custody'
+      SESSION_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000001'
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fix/pump-trade-validation-2026-12-09
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Print exact latest source revision
+        run: git -C bot rev-parse HEAD
+      - name: Install locked dependencies
+        run: |
+          set -euo pipefail
+          (cd bot && npm ci --ignore-scripts --no-audit --no-fund)
+          (cd bot/src && npm ci --ignore-scripts --no-audit --no-fund)
+      - name: Typecheck actual frontend and bot
+        run: |
+          set -euo pipefail
+          (cd bot && ./node_modules/.bin/tsc --noEmit)
+          (cd bot/src && ./node_modules/.bin/tsc --noEmit)
+      - name: Full existing unit suite with no paid credentials
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = true
+          test "$JITO_ENABLED" = false
+          test -z "${QA_WALLET_BACKUP_JSON:-}"
+          test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
+          test -z "${PINATA_JWT:-}"
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --silent
+  current-api-and-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      PINATA_JWT: ''
+      RPC_URL: 'https://api.mainnet-beta.solana.com'
+      SESSION_DIR: '/tmp/current-ui-sessions'
+      RECOVERY_DIR: '/tmp/current-ui-recovery'
+      TRADE_JOURNAL_DIR: '/tmp/current-ui-trades'
+      CUSTODY_JOURNAL_DIR: '/tmp/current-ui-custody'
+      SESSION_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000001'
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fix/pump-trade-validation-2026-12-09
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Print exact latest source revision
+        run: git -C bot rev-parse HEAD
+      - name: Install frontend and bot lockfiles
+        run: |
+          set -euo pipefail
+          (cd bot && npm ci --ignore-scripts --no-audit --no-fund)
+          (cd bot/src && npm ci --ignore-scripts --no-audit --no-fund)
+      - name: API acceptance against actual Next.js application
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/playwright test \
+            tests/integration/pump-launch-budget-no-spend.test.ts \
+            tests/integration/spl-metadata-preflight.test.ts \
+            tests/integration/full-capability.test.ts \
+            --project=api --workers=1 --reporter=line --grep 'unfunded|invalid launch|requires a real image|requires configured image|FC-3:'
+      - name: Install Chrome if needed
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          if command -v google-chrome >/dev/null; then echo 'CHROME_SYSTEM_READY'
+          elif command -v chromium >/dev/null; then echo 'CHROME_SYSTEM_READY'
+          else ./node_modules/.bin/playwright install --with-deps chromium
+          fi
+      - name: Live Chromium UI, all dry run and underfunded test cases
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/playwright test \
+            tests/e2e/dashboard-launch-dryrun-safe.spec.ts \
+            tests/e2e/create-token-mint-funding-safe.spec.ts \
+            --project=chromium --workers=1 --reporter=line
