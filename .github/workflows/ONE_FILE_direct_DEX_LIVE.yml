@@ -1,0 +1,297 @@
+name: Direct DEX LIVE — five venues, five buy/sell pairs
+
+on:
+  workflow_dispatch:
+    inputs:
+      approval:
+        description: 'For 10 REAL mainnet transactions, enter BUY_SELL_FIVE_DIRECT_VENUES'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# A one-time owner-triggered live QA run. NEVER use rerun to resubmit unknown trades.
+concurrency:
+  group: owner-five-direct-venues-one-shot-december-2026
+  cancel-in-progress: false
+
+jobs:
+  live-five-venue-qa:
+    if: ${{ inputs.approval == 'BUY_SELL_FIVE_DIRECT_VENUES' && github.run_number == 1 && github.run_attempt == 1 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'false'
+      QA_DIRECT_LIVE_APPROVAL: ${{ inputs.approval }}
+      CI: 'true'
+    steps:
+      - name: Checkout the approved bot QA development branch
+        uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fix/pump-trade-validation-2026-12-09
+          path: bot
+          persist-credentials: false
+      - name: Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install locked bot dependencies
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run five real buys and five real sells — finalized receipt required
+        shell: bash
+        working-directory: bot/src
+        env:
+          QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test -n "${RPC_URL:-}" || { echo 'Missing configured RPC_URL'; exit 2; }
+          test -n "${QA_WALLET_BACKUP_JSON:-}" || { echo 'Missing QA_WALLET_BACKUP_JSON'; exit 2; }
+          export QA_WALLET_BACKUP_PATH="$RUNNER_TEMP/direct-qa-wallet.json"
+          printf '%s' "$QA_WALLET_BACKUP_JSON" > "$QA_WALLET_BACKUP_PATH"
+          unset QA_WALLET_BACKUP_JSON
+          chmod 600 "$QA_WALLET_BACKUP_PATH"
+          trap 'rm -f "$QA_WALLET_BACKUP_PATH"' EXIT
+          export TRADE_JOURNAL_DIR="$RUNNER_TEMP/five-direct-venues-signature-journal"
+          export BOT_SESSION_ID="five-direct-venues-owner-qa-dec2026"
+          # Package the tested QA harness inside this single workflow file.
+          cat > qaFiveVenueLive.cjs <<'DIRECT_DEX_SCRIPT'
+          'use strict';
+          /**
+           * Five direct-venue, owner-triggered funded acceptance trades.
+           * One buy and one sell per venue. NO volume trading, scheduling or retry of
+           * unknown outcomes. Requires explicit workflow approval and private wallet file.
+           * Run only from bot/src with the tested bot's locked dependencies installed.
+           */
+          const fs = require('fs');
+          const path = require('path');
+          const { Connection, Keypair, PublicKey } = require('@solana/web3.js');
+          const { Raydium, PoolFetchType } = require('@raydium-io/raydium-sdk-v2');
+          const Decimal = require('decimal.js');
+          const bs58 = require('bs58');
+          const RaydiumSwap = require('./RaydiumSwap').default;
+          const { swapConfig, } = require('./swapConfig');
+          const { verifySolQuotedPumpMarket } = require('./pumpMarketValidation');
+          
+          const WALLET = 'J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb';
+          const WSOL = 'So11111111111111111111111111111111111111112';
+          const RAY = '4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R';
+          const BONK = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
+          const BUY_SOL = 0.001;
+          const SLIPPAGE = 0.02;
+          const EXPECTED_GENESIS = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
+          const wait = ms => new Promise(r => setTimeout(r, ms));
+          const scrub = e => String(e && e.message || e).replace(/https?:\/\/\S+/g, '[RPC URL hidden]').slice(0, 250);
+          const results = [];
+          
+          function approve() {
+            if (process.argv.slice(2).join(' ') !== '--broadcast' ||
+                process.env.QA_DIRECT_LIVE_APPROVAL !== 'BUY_SELL_FIVE_DIRECT_VENUES' ||
+                process.env.DRY_RUN !== 'false' ||
+                !/^https:\/\//.test(process.env.RPC_URL || '')) {
+              throw Error('OWNER_APPROVAL_AND_MAINNET_RPC_REQUIRED');
+            }
+          }
+          function loadSigner() {
+            const p = process.env.QA_WALLET_BACKUP_PATH;
+            if (!p || !path.isAbsolute(p)) throw Error('WALLET_BACKUP_PATH_REQUIRED');
+            const s = fs.lstatSync(p);
+            if (!s.isFile() || s.isSymbolicLink() || s.size > 2000) throw Error('INVALID_BACKUP_FILE');
+            const bytes = JSON.parse(fs.readFileSync(p, 'utf8'));
+            if (!Array.isArray(bytes) || bytes.length !== 64 || bytes.some(n => !Number.isInteger(n) || n < 0 || n > 255))
+              throw Error('INVALID_BACKUP_KEY_FORMAT');
+            const key = Keypair.fromSecretKey(Uint8Array.from(bytes));
+            bytes.fill(0);
+            if (key.publicKey.toBase58() !== WALLET) throw Error('UNEXPECTED_FUNDED_WALLET');
+            return key;
+          }
+          async function getBalance(conn, mint) {
+            const accounts = await conn.getParsedTokenAccountsByOwner(
+              new PublicKey(WALLET), { mint: new PublicKey(mint) }, 'finalized');
+            let units = 0n;
+            let decimals;
+            for (const row of accounts.value) {
+              const b = row.account.data.parsed.info.tokenAmount;
+              if (decimals !== undefined && decimals !== b.decimals) throw Error('INCONSISTENT_DECIMALS');
+              decimals = b.decimals;
+              units += BigInt(b.amount);
+            }
+            if (decimals === undefined) {
+              const info = await conn.getParsedAccountInfo(new PublicKey(mint), 'finalized');
+              decimals = info.value?.data?.parsed?.info?.decimals;
+            }
+            if (!Number.isInteger(decimals) || decimals < 0 || decimals > 18) throw Error('TOKEN_DECIMALS_UNVERIFIED');
+            return { units, decimals };
+          }
+          function tokenAmountForAdapter(units, decimals) {
+            const exact = new Decimal(units.toString()).div(new Decimal(10).pow(decimals));
+            const n = exact.toNumber();
+            if (!Number.isFinite(n) || n <= 0) throw Error('INVALID_SELL_AMOUNT');
+            // Bot's toSwapBaseUnits() converts via Decimal(amount.toString()).floor().
+            // Reject rather than send a partial sale if its number interface loses units.
+            if (!new Decimal(n.toString()).mul(new Decimal(10).pow(decimals)).floor().eq(units.toString()))
+              throw Error('BOT_ADAPTER_CANNOT_REPRESENT_EXACT_TOKEN_POSITION');
+            return n;
+          }
+          function ownedUnits(meta, owner, mint, stage) {
+            return (meta[stage] || []).filter(x => x.mint === mint && x.owner === owner)
+              .reduce((a, x) => a + BigInt(x.uiTokenAmount.amount), 0n);
+          }
+          async function verifiedReceipt(conn, sig, market, direction) {
+            for (let attempt = 0; attempt < 32; attempt++) {
+              let receipt;
+              try { receipt = await conn.getTransaction(sig, { commitment: 'finalized', maxSupportedTransactionVersion: 0 }); }
+              catch { receipt = null; }
+              if (receipt) {
+                if (receipt.meta?.err) throw Error('FINALIZED_EXECUTION_FAILED: ' + JSON.stringify(receipt.meta.err));
+                if (receipt.transaction.signatures[0] !== sig) throw Error('FINALIZED_SIGNATURE_MISMATCH');
+                const m = receipt.transaction.message;
+                if (m.staticAccountKeys[0]?.toBase58() !== WALLET) throw Error('FINALIZED_FEE_PAYER_MISMATCH');
+                const keys = [ ...m.staticAccountKeys,
+                  ...(receipt.meta.loadedAddresses?.writable || []), ...(receipt.meta.loadedAddresses?.readonly || []) ]
+                  .map(x => x.toBase58());
+                if (!m.compiledInstructions.some(ix => keys[ix.programIdIndex] === market.program))
+                  throw Error('FINALIZED_WRONG_DIRECT_EXCHANGE_PROGRAM');
+                const tokenDelta = ownedUnits(receipt.meta, WALLET, market.mint, 'postTokenBalances') -
+                  ownedUnits(receipt.meta, WALLET, market.mint, 'preTokenBalances');
+                const solDelta = BigInt(receipt.meta.postBalances[0]) - BigInt(receipt.meta.preBalances[0]);
+                if (direction === 'buy') {
+                  if (tokenDelta <= 0n || solDelta >= 0n || -solDelta > 15000000n)
+                    throw Error('BUY_BALANCE_DELTAS_OUTSIDE_TEST_LIMITS');
+                } else if (tokenDelta >= 0n || solDelta <= 0n) {
+                  throw Error('SELL_TOKEN_OR_SOL_DELTA_INVALID');
+                }
+                const data = { venue: market.name, direction, signature: sig, slot: receipt.slot,
+                  tokenDeltaBaseUnits: tokenDelta.toString(), solDeltaLamports: solDelta.toString(),
+                  networkFeeLamports: receipt.meta.fee,
+                  explorerUrl: 'https://solscan.io/tx/' + sig };
+                console.log('LIVE_DIRECT_FINALIZED ' + JSON.stringify(data));
+                return { ...data, tokenDelta };
+              }
+              await wait(2500);
+            }
+            throw Error('UNKNOWN_FINALIZATION: ' + sig + ' -- verify this exact signature; DO NOT RETRY');
+          }
+          async function raydiumMarkets(conn, key) {
+            const sdk = await Raydium.load({ owner: key, connection: conn, cluster: 'mainnet',
+              disableFeatureCheck: true, disableLoadToken: true, blockhashCommitment: 'confirmed' });
+            const configs = [
+              ['Raydium CPMM', 'CPMM', RAY, 'HcRKPTNnd6av9CUYAPmDZFvxFNdGQQXTxqa7ysYHG12o', swapConfig.RAYDIUM_CPMM],
+              ['Raydium AMM v4', 'AMM', RAY, 'AVs9TA4nWDzfPJE9gGVNJMVhcQy3V9PGazuz33BfG2RA', swapConfig.RAYDIUM_AMM_V4],
+              ['Raydium CLMM', 'CLMM', BONK, 'GtKKKs3yaPdHbQd2aZS4SfWhy8zQ988BJGnKNndLxYsN', swapConfig.RAYDIUM_CLMM]
+            ];
+            const markets = [];
+            for (const [name, poolType, mint, poolId, program] of configs) {
+              const account = await conn.getAccountInfo(new PublicKey(poolId), 'confirmed');
+              if (!account?.owner.equals(new PublicKey(program))) throw Error(name + ' POOL_OWNER_CHANGED');
+              const pools = (await sdk.api.fetchPoolByMints({ mint1: WSOL, mint2: mint, type: PoolFetchType.All })).data || [];
+              const poolInfo = pools.find(p => p.id === poolId && p.programId === program &&
+                [p.mintA?.address, p.mintB?.address].includes(mint) &&
+                [p.mintA?.address, p.mintB?.address].includes(WSOL));
+              if (!poolInfo) throw Error(name + ' POOL_MISSING');
+              markets.push({ name, poolType, mint, poolInfo, program });
+            }
+            return markets;
+          }
+          async function getJson(url) {
+            const r = await fetch(url, { signal: AbortSignal.timeout(15000), headers: {Accept:'application/json'} });
+            if (!r.ok) throw Error('DISCOVERY_HTTP_' + r.status);
+            return r.json();
+          }
+          async function pumpMarkets(conn) {
+            const candidateMints = [
+              'EJxMqw87Kpzefwg2tscV4VcrMufp2ToztkJa2WSCpump',
+              'UZakUPaWN8WmyZMyatweVMhBmzSMkGBKRm6oRTTpump'
+            ];
+            for (const ep of ['https://api.dexscreener.com/token-profiles/latest/v1',
+                              'https://api.dexscreener.com/token-boosts/latest/v1']) {
+              try { const rows = await getJson(ep);
+                if (Array.isArray(rows)) for (const p of rows) {
+                  if (p.chainId === 'solana' && p.tokenAddress && candidateMints.length < 30)
+                    candidateMints.push(p.tokenAddress);
+                }
+              } catch { /* prefer already known markets if index is temporarily unavailable */ }
+            }
+            const all = await getJson('https://api.dexscreener.com/latest/dex/tokens/' +
+              [...new Set(candidateMints)].slice(0,30).join(','));
+            const candidates = (all.pairs || []).filter(p => p.chainId === 'solana' &&
+              p.baseToken?.address && p.quoteToken?.address === WSOL && p.pairAddress)
+              .sort((a,b) => (b.liquidity?.usd || 0) - (a.liquidity?.usd || 0));
+            const targets = [
+              ['Pump.fun', ['pumpfun','pump-fun'], 'bonding-curve', '6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P'],
+              ['PumpSwap', ['pump-amm','pumpswap'], 'pump-amm', 'pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA']
+            ];
+            const markets = [];
+            for (const [name, dexIds, venue, program] of targets) {
+              let selected;
+              for (const p of candidates.filter(x => dexIds.includes(String(x.dexId||'').toLowerCase())).slice(0,15)) {
+                const poolInfo = { mint: p.baseToken.address, dexId: p.dexId, pairAddress: p.pairAddress };
+                try {
+                  if (await verifySolQuotedPumpMarket(conn, poolInfo.mint, poolInfo) === venue) {
+                    selected = { name, poolType: 'PumpSwap', mint: poolInfo.mint, poolInfo, program, pumpVenue: venue };
+                    break;
+                  }
+                } catch { /* race with a freshly graduated curve -- try next candidate */ }
+              }
+              if (!selected) throw Error(name + ' ACTIVE_SOL_POOL_NOT_FOUND');
+              markets.push(selected);
+            }
+            return markets;
+          }
+          async function main() {
+            approve();
+            const key = loadSigner();
+            const conn = new Connection(process.env.RPC_URL, { commitment: 'confirmed', disableRetryOnRateLimit: true });
+            if (await conn.getGenesisHash() !== EXPECTED_GENESIS) throw Error('NOT_SOLANA_MAINNET');
+            if (await conn.getBalance(key.publicKey, 'finalized') < 30000000)
+              throw Error('TEST_WALLET_BELOW_0_03_SOL_RESERVE');
+            const markets = [...await raydiumMarkets(conn, key), ...await pumpMarkets(conn)];
+            if (markets.length !== 5) throw Error('FIVE_DIRECT_VENUES_REQUIRED');
+            console.log('LIVE_DIRECT_MARKETS_VERIFIED ' + JSON.stringify(markets.map(m =>
+              ({name:m.name,mint:m.mint,program:m.program}))));
+            const swap = new RaydiumSwap(process.env.RPC_URL, bs58.encode(key.secretKey));
+            for (const market of markets) {
+              if (await conn.getBalance(key.publicKey, 'finalized') < 25000000)
+                throw Error('WALLET_RESERVE_TOO_LOW_FOR_' + market.name);
+              const before = await getBalance(conn, market.mint);
+              if (before.units !== 0n) throw Error('PREEXISTING_TOKEN_POSITION: ' + market.name);
+              if (market.pumpVenue && await verifySolQuotedPumpMarket(conn, market.mint, market.poolInfo) !== market.pumpVenue)
+                throw Error('PUMP_VENUE_CHANGED_BEFORE_BUY');
+              console.log('LIVE_DIRECT_START ' + market.name + ' BUY 0.001 SOL');
+              // RaydiumSwap.swap signs and sends once. Its durable journal stops replay on uncertain outcomes.
+              const buySig = await swap.swap('buy', BUY_SOL, market.mint, market.poolInfo, market.poolType, SLIPPAGE);
+              const buy = await verifiedReceipt(conn, buySig, market, 'buy');
+              const afterBuy = await getBalance(conn, market.mint);
+              if (afterBuy.units !== buy.tokenDelta) throw Error('BUY_RECEIPT_POSITION_MISMATCH');
+              if (market.pumpVenue && await verifySolQuotedPumpMarket(conn, market.mint, market.poolInfo) !== market.pumpVenue)
+                throw Error('PUMP_VENUE_CHANGED_BEFORE_SELL: leave position for manual reconciliation');
+              const exactSellAmount = tokenAmountForAdapter(afterBuy.units, afterBuy.decimals);
+              console.log('LIVE_DIRECT_START ' + market.name + ' SELL purchased position');
+              const sellSig = await swap.swap('sell', exactSellAmount, market.mint, market.poolInfo, market.poolType, SLIPPAGE);
+              const sell = await verifiedReceipt(conn, sellSig, market, 'sell');
+              if (sell.tokenDelta !== -buy.tokenDelta) throw Error('SELL_DID_NOT_CLOSE_PURCHASED_POSITION');
+              const afterSell = await getBalance(conn, market.mint);
+              if (afterSell.units !== 0n) throw Error('TOKENS_REMAIN_AFTER_SELL: ' + market.name);
+              results.push({venue:market.name,buySignature:buySig,sellSignature:sellSig,
+                purchasedTokenBaseUnits:buy.tokenDelta.toString(),netBuySolDebitLamports:buy.solDeltaLamports,
+                netSellSolCreditLamports:sell.solDeltaLamports});
+              console.log('LIVE_DIRECT_PAIR_PASSED ' + JSON.stringify(results[results.length-1]));
+            }
+            console.log('LIVE_ALL_FIVE_DIRECT_VENUES_PASSED ' + JSON.stringify(results));
+          }
+          main().catch(e => {
+            console.error('LIVE_DIRECT_BATCH_STOPPED: ' + scrub(e));
+            console.error('LIVE_DIRECT_COMPLETED_PAIRS: ' + JSON.stringify(results));
+            console.error('NO_AUTOMATIC_RETRY. Reconcile the last signed transaction before any new trade.');
+            process.exitCode = 2;
+          });
+          DIRECT_DEX_SCRIPT
+          node qaFiveVenueLive.cjs --broadcast
