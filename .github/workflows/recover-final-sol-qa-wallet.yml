@@ -1,0 +1,129 @@
+name: Recover final SOL from existing QA wallet — verify then manual LIVE
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/recover-final-sol-qa-wallet.yml'
+      - 'qa/close-only-funded-wallet-v2.cjs'
+  workflow_dispatch:
+    inputs:
+      approval:
+        description: 'Recover only remaining 0.00095 SOL from existing QA child; no trades or funding'
+        required: true
+        type: choice
+        options:
+          - NOT_AUTHORIZED
+          - RECOVER_ONLY_EXISTING_QA_WALLET
+        default: NOT_AUTHORIZED
+permissions:
+  contents: read
+concurrency:
+  group: qa-20261211-last-sol-recovery-no-trades
+  cancel-in-progress: false
+jobs:
+  preflight-signed-simulation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
+      QA_CLOSE_OUTPUT_DIR: ${{ github.workspace }}/qa-last-sol-simulation
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: a602a33095cef713262eaee24fd1048107170fdc
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install bot dependencies
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Compile bot and syntax-check recovery harness
+        run: |
+          set -euo pipefail
+          cd bot/src && ./node_modules/.bin/tsc --noEmit
+          cd ../..
+          node --check qa/close-only-funded-wallet-v2.cjs
+      - name: Check prior finalized receipts and signed exact-drain mainnet simulation
+        env:
+          QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          mkdir -p "$QA_CLOSE_OUTPUT_DIR"
+          test -n "${QA_WALLET_BACKUP_JSON:-}" || { echo 'QA protected backup not available'; exit 2; }
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only \
+            qa/close-only-funded-wallet-v2.cjs --simulate
+      - name: Keep non-secret preflight results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-remaining-sol-preflight-results
+          path: ${{ github.workspace }}/qa-last-sol-simulation/public-results.json
+          if-no-files-found: warn
+          retention-days: 7
+  recover-only-live:
+    needs: preflight-signed-simulation
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.approval == 'RECOVER_ONLY_EXISTING_QA_WALLET' && github.run_attempt == 1 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'false'
+      CI: 'true'
+      CUSTODY_QA_APPROVAL: ${{ inputs.approval }}
+      TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
+      QA_CLOSE_OUTPUT_DIR: ${{ github.workspace }}/qa-last-sol-recovery
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: a602a33095cef713262eaee24fd1048107170fdc
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install bot dependencies
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Recover existing wallet SOL ONLY with production closure and verify zero
+        env:
+          QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test -n "${QA_WALLET_BACKUP_JSON:-}" || { echo 'QA protected backup not available'; exit 2; }
+          mkdir -p "$QA_CLOSE_OUTPUT_DIR"
+          node --check qa/close-only-funded-wallet-v2.cjs
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only \
+            qa/close-only-funded-wallet-v2.cjs --broadcast
+      - name: Retain signed recovery receipt and encrypted wallet backup
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-final-sol-recovery-records
+          path: |
+            ${{ github.workspace }}/qa-last-sol-recovery/public-results.json
+            ${{ github.workspace }}/qa-last-sol-recovery/sessions/*_session.json
+            ${{ github.workspace }}/qa-last-sol-recovery/custody-journal/*.json
+          if-no-files-found: warn
+          retention-days: 30
