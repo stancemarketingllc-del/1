@@ -24,7 +24,7 @@ jobs:
           if (!/^https:\/\//.test(url||'')) throw Error('MISSING_SECURE_RPC');
           const owner='J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb';
           const child='595EPQo2rSaz4YdCTz9tV1L3dhqjjT8sBXXRtJEiukjw';
-          const buy='3pZpCvY4uJGu8vZkfimrxWbc4BMbayrZjLKjnWPLFBWMGeTCfLtKiMLMZspWjDsFAFeK5QMd4oouqcnCsbb7KYWm';
+          const buy='3KMbKGX7EqzgzVGATmVJbHpEdXb6SAZokKc2HGVb13fxZDfckEjKFuxeMRwAcyUQDmXwB9BWGFes3gWHxwMvQmZn';
           const fund='3HxieD8RJTjhh8hdha3cVQbd9oYKehF1qZUQcVjiHWXJYVoFVPcVPEiev9CgCaK6RTaqmts7C4UndnxjxWYWBHnW';
           const fee='wzMnFTdnrxv1haYxvPbyUmMAg2BkWZeJFYqFj4ALPR52bKLS8hFfUbHFcDytzAqzJy3V4zUNBHgev6DJ8ZhPwdH';
           let idx=0;
