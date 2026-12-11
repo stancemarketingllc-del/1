@@ -1,0 +1,60 @@
+name: Verify uncertain PumpSwap buy receipt (READ ONLY)
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/pumpswap-uncertain-signature-readonly.yml]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+    steps:
+      - name: Inspect known PumpSwap signature and wallet token accounts (NO TRANSACTIONS)
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const RPC=process.env.RPC_URL;
+          if(!RPC||!/^https:\/\//.test(RPC))throw Error('RPC_NOT_CONFIGURED');
+          const sig='qSvpkZt8s1a65beccg9o2uDFhzXFQgr1v3QBzJASBWZRrqgpX2pChexUdXXV8ZVGf4Em2k1rBeR34FrVyWnFKwj';
+          const owner='J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb';
+          const mint='DRaaXQnaphZQxbJZH5uQ5bv38MXk7eZh8e8LfFBnpump';
+          const call=async(method,params)=> {
+            const r=await fetch(RPC,{method:'POST',headers:{'content-type':'application/json'},
+              body:JSON.stringify({jsonrpc:'2.0',id:1,method,params}),signal:AbortSignal.timeout(20000)});
+            if(!r.ok)throw Error('RPC_HTTP_'+r.status);
+            const j=await r.json();
+            if(j.error)throw Error('RPC_'+method+'_ERROR_'+JSON.stringify(j.error).slice(0,220));
+            return j.result;
+          };
+          (async()=>{
+            const [status,receipt,history,balance,tokenAccounts]=await Promise.all([
+              call('getSignatureStatuses',[[sig],{searchTransactionHistory:true}]),
+              call('getTransaction',[sig,{encoding:'jsonParsed',commitment:'finalized',maxSupportedTransactionVersion:0}]),
+              call('getSignaturesForAddress',[owner,{limit:5,commitment:'finalized'}]),
+              call('getBalance',[owner,{commitment:'finalized'}]),
+              call('getTokenAccountsByOwner',[owner,{mint},{encoding:'jsonParsed',commitment:'finalized'}]),
+            ]);
+            const tokens=tokenAccounts.value.map(x=>({
+              address:x.pubkey,
+              amount:x.account.data.parsed.info.tokenAmount.amount,
+              decimals:x.account.data.parsed.info.tokenAmount.decimals,
+            }));
+            console.log('PUMPSWAP_UNCERTAIN_SIGNATURE_STATUS '+JSON.stringify(status.value[0]));
+            console.log('PUMPSWAP_UNCERTAIN_TRANSACTION_RECEIPT '+JSON.stringify(receipt?{
+              slot:receipt.slot,err:receipt.meta?.err,fee:receipt.meta?.fee,
+              logs:(receipt.meta?.logMessages||[]).slice(-12)
+            }:null));
+            console.log('PUMPSWAP_TOKEN_ACCOUNTS '+JSON.stringify(tokens));
+            console.log('PUMPSWAP_WALLET_SOL '+balance.value);
+            console.log('PUMPSWAP_WALLET_RECENT_SIGNATURES '+JSON.stringify(history.map(x=>({
+              signature:x.signature,err:x.err,slot:x.slot}))));
+            if(!status.value[0]&&!receipt&&!tokens.some(x=>BigInt(x.amount)>0n))
+              console.log('PUMPSWAP_NO_FINALIZED_EXECUTION_OR_TOKEN_RECEIPT');
+          })().catch(e=>{console.error('READ_ONLY_PUMPSWAP_QUERY_FAILED '+String(e.message));process.exitCode=1});
+          NODE
