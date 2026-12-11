@@ -1,0 +1,90 @@
+name: Direct DEX acceptance — Raydium, Pump.fun, PumpSwap (no trade)
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/direct-dex-acceptance.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  direct-dex:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'false'
+      CI: 'true'
+      NODE_ENV: 'test'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 6f212453441278e807769b0abff14aa2d1ff2f44
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install locked bot and test dependencies
+        run: |
+          cd bot/src && npm ci --ignore-scripts --no-audit --no-fund
+          cd .. && npm ci --ignore-scripts --no-audit --no-fund
+      - name: Compile actual Raydium/Pump bot without broadcasting
+        run: |
+          cd bot/src
+          ./node_modules/.bin/tsc --noEmit --project tsconfig.json
+          cd ..
+          ./node_modules/.bin/tsc --noEmit
+      - name: Exercise direct venue SDK, Pump safety and journal regression tests
+        run: |
+          cd bot
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --silent \
+            tests/unit/raydium-sdk-migration.test.ts \
+            tests/unit/raydium-direct-journal.test.ts \
+            tests/unit/pump-direct-transaction.test.ts \
+            tests/unit/pump-market-validation.test.ts \
+            tests/unit/pump-portal-safety.test.ts \
+            tests/unit/spot-route-discovery.test.ts \
+            tests/unit/trade-journal.test.ts
+      - name: Live mainnet Raydium CLMM quote and signed transaction builder (NEVER submit)
+        working-directory: bot/src
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          node -r ts-node/register/transpile-only <<'NODE'
+          const crypto=require('crypto');
+          const {Keypair,VersionedTransaction}=require('@solana/web3.js');
+          const bs58=require('bs58');
+          const RaydiumSwap=require('./RaydiumSwap').default;
+          const {getPoolInfoForToken}=require('./pool-keys');
+          const {swapConfig}=require('./swapConfig');
+          (async()=>{
+            if(!process.env.RPC_URL)throw Error('CONFIGURED_MAINNET_RPC_REQUIRED');
+            const mint='DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
+            const pool=await getPoolInfoForToken(mint);
+            if(!pool||!['AMM','CLMM','CPMM'].includes(pool.poolType))
+              throw Error('RAYDIUM_LIVE_POOL_NOT_FOUND');
+            const tmp=Keypair.generate();
+            const swap=new RaydiumSwap(process.env.RPC_URL,bs58.encode(tmp.secretKey));
+            const tx=await swap.buildTx('buy',.001,mint,pool.poolInfo,pool.poolType,.01);
+            if(!(tx instanceof VersionedTransaction))throw Error('RAYDIUM_NOT_VERSIONED_TX');
+            if(!tx.message.staticAccountKeys[0]?.equals(tmp.publicKey)||tx.signatures.length!==1)
+              throw Error('RAYDIUM_UNEXPECTED_SIGNER');
+            const pub=crypto.createPublicKey({key:Buffer.concat([
+              Buffer.from('302a300506032b6570032100','hex'),tmp.publicKey.toBuffer()]),
+              format:'der',type:'spki'});
+            if(!crypto.verify(null,Buffer.from(tx.message.serialize()),pub,Buffer.from(tx.signatures[0])))
+              throw Error('RAYDIUM_BUILDER_INVALID_SIGNATURE');
+            const bytes=tx.serialize().length;
+            if(bytes>1232)throw Error('RAYDIUM_TRANSACTION_TOO_LARGE');
+            console.log('DIRECT_RAYDIUM_LIVE_BUILDER_PASS='+JSON.stringify({
+              mint,poolType:pool.poolType,poolId:pool.poolId,
+              bytes,instructions:tx.message.compiledInstructions.length,
+              validSignature:true,signedWith:'ephemeral-test-only',broadcast:false,spentSOL:0
+            }));
+          })().catch(e=>{console.error('DIRECT_RAYDIUM_LIVE_BUILDER_FAIL '+String(e.message).slice(0,160));process.exitCode=1});
+          NODE
