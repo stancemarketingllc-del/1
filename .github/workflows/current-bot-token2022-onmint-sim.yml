@@ -1,0 +1,69 @@
+name: CURRENT bot Token-2022 on-mint metadata — signed mainnet NO SEND
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/current-bot-token2022-onmint-sim.yml'
+      - 'qa/token2022-integrated-onmint-mainnet-simulation.cjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: current-bot-token2022-onmint-sim
+  cancel-in-progress: true
+jobs:
+  real-signed-no-broadcast:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      CI: 'true'
+      TOKEN2022_INTEGRATION_OUT: ${{ github.workspace }}/token2022-integrated-readonly
+      TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: fix/pump-trade-validation-2026-12-09
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact currently locked SDK, no lifecycle scripts
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Compile bot and validate no-send QA harness
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check qa/token2022-integrated-onmint-mainnet-simulation.cjs
+          (cd bot/src && ./node_modules/.bin/tsc --noEmit)
+      - name: REAL mainnet signed simulation — metadata, mint, token balance (NEVER SEND)
+        env:
+          QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test "$DRY_RUN" = true
+          test "$JITO_ENABLED" = false
+          test -n "$QA_WALLET_BACKUP_JSON"
+          mkdir -p "$TOKEN2022_INTEGRATION_OUT"
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only qa/token2022-integrated-onmint-mainnet-simulation.cjs
+      - name: Public signed simulation evidence, no keys
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: current-bot-token2022-onmint-signed-receipt
+          path: ${{ github.workspace }}/token2022-integrated-readonly/public-results.json
+          if-no-files-found: warn
+          retention-days: 15
