@@ -1,0 +1,134 @@
+name: Create one REAL Raydium CPMM test pool — NONREFUNDABLE FEE — manual
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/create-one-cpmm-test-pool-live.yml'
+      - 'qa/create-one-cpmm-pool-live.cjs'
+  workflow_dispatch:
+    inputs:
+      approval:
+        description: 'IRREVERSIBLE: create real SPL test token and Raydium CPMM pool, 0.15 SOL nonrefundable fee + rent + 0.005 SOL liquidity; require >=0.28 SOL owner'
+        required: true
+        type: choice
+        options:
+          - NOT_AUTHORIZED
+          - AUTHORIZE_ONE_REAL_CPMM_POOL_WITH_NONREFUNDABLE_FEE
+        default: NOT_AUTHORIZED
+permissions:
+  contents: read
+concurrency:
+  group: one-qa-cpmm-mainnet-pool-20261211
+  cancel-in-progress: false
+jobs:
+  read-only-preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      CI: 'true'
+      TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
+      CPMM_QA_OUT: ${{ github.workspace }}/cpmm-pool-preflight
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 6fefeb2f208e7b36b196e755831563692f03100f
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install current pinned SDK
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Syntax, source compilation, and mainnet fee/program lookup; no transactions
+        shell: bash
+        env:
+          QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          node --check qa/create-one-cpmm-pool-live.cjs
+          (cd bot/src && ./node_modules/.bin/tsc --noEmit)
+          test "$DRY_RUN" = true
+          test "$JITO_ENABLED" = false
+          test -n "${QA_WALLET_BACKUP_JSON:-}"
+          mkdir -p "$CPMM_QA_OUT"
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only \
+            qa/create-one-cpmm-pool-live.cjs --preflight
+      - name: Save only read-only budget and mainnet preflight facts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cpmm-pool-cost-and-readiness-no-broadcast
+          path: ${{ github.workspace }}/cpmm-pool-preflight/public-results.json
+          if-no-files-found: warn
+          retention-days: 7
+  one-real-pool:
+    needs: read-only-preflight
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.approval == 'AUTHORIZE_ONE_REAL_CPMM_POOL_WITH_NONREFUNDABLE_FEE' && github.run_attempt == 1 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'true'
+      JITO_BLOCK_ENGINE_URL: https://ny.mainnet.block-engine.jito.wtf
+      CPMM_QA_APPROVAL: ${{ inputs.approval }}
+      CI: 'true'
+      TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
+      CPMM_QA_OUT: ${{ github.workspace }}/cpmm-pool-live
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 6fefeb2f208e7b36b196e755831563692f03100f
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned production SDK
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Create exactly one approved new test token and Raydium pool via Jito then verify vaults and LP
+        shell: bash
+        env:
+          QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$CPMM_QA_APPROVAL" = AUTHORIZE_ONE_REAL_CPMM_POOL_WITH_NONREFUNDABLE_FEE
+          test -n "${QA_WALLET_BACKUP_JSON:-}"
+          mkdir -p "$CPMM_QA_OUT"
+          node --check qa/create-one-cpmm-pool-live.cjs
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only \
+            qa/create-one-cpmm-pool-live.cjs --live
+      - name: Preserve ENCRYPTED mint recovery and public on-chain receipts even if partial
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-raydium-pool-live-encrypted-keys-receipts
+          path: |
+            ${{ github.workspace }}/cpmm-pool-live/public-results.json
+            ${{ github.workspace }}/cpmm-pool-live/sessions/*_session.json
+            ${{ github.workspace }}/cpmm-pool-live/trade-journal/*.json
+            ${{ github.workspace }}/cpmm-pool-live/custody-journal/*.json
+          if-no-files-found: warn
+          retention-days: 30
