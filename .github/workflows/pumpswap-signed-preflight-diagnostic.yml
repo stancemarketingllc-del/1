@@ -1,0 +1,77 @@
+name: PumpSwap funded-wallet signed simulation (NO BROADCAST)
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/pumpswap-signed-preflight-diagnostic.yml]
+permissions:
+  contents: read
+jobs:
+  pump-amm-preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'false'
+      QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 325bed4f2468cb74480ae64882cb045b6c3056b9
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: bot/src
+      - name: Build PumpSwap AMM buy with real owner, simulate only - absolutely no raw send
+        working-directory: bot/src
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          node -r ts-node/register/transpile-only <<'NODE'
+          const bs58=require('bs58');
+          const {Keypair,Connection}=require('@solana/web3.js');
+          const RaydiumSwap=require('./RaydiumSwap').default;
+          const {verifySolQuotedPumpMarket}=require('./pumpMarketValidation');
+          const MINT='DRaaXQnaphZQxbJZH5uQ5bv38MXk7eZh8e8LfFBnpump';
+          const PAIR='2ag3PFrNdBY7VNKKXxpyDx9oohW5W9Wc2DKvzFnrhQgs';
+          const WALLET='J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb';
+          const NO_SEND=()=>{throw Error('BROADCAST_HARD_BLOCKED_FOR_PUMPSWAP_DIAGNOSTIC')};
+          (async()=>{
+            if(!process.env.RPC_URL||!process.env.QA_WALLET_BACKUP_JSON)throw Error('RPC_OR_WALLET_SECRET_MISSING');
+            const privateArray=JSON.parse(process.env.QA_WALLET_BACKUP_JSON);
+            const signer=Keypair.fromSecretKey(Uint8Array.from(privateArray));
+            privateArray.fill(0);
+            if(signer.publicKey.toBase58()!==WALLET)throw Error('WRONG_WALLET');
+            const conn=new Connection(process.env.RPC_URL,{commitment:'confirmed'});
+            conn.sendRawTransaction=NO_SEND;
+            conn.sendTransaction=NO_SEND;
+            conn.sendEncodedTransaction=NO_SEND;
+            const poolInfo={mint:MINT,pairAddress:PAIR,dexId:'pump-amm'};
+            const venue=await verifySolQuotedPumpMarket(conn,MINT,poolInfo);
+            if(venue!=='pump-amm')throw Error('PUMPSWAP_POOL_NOT_ACTIVE');
+            console.log('PUMPSWAP_LIVE_VENUE_VERIFIED');
+            const swap=new RaydiumSwap(process.env.RPC_URL,bs58.encode(signer.secretKey));
+            swap.connection=conn;
+            const signed=await swap.buildTx('buy',0.001,MINT,poolInfo,'PumpSwap',0.02);
+            console.log('PUMPSWAP_SIGNED_BUILD_SUCCEEDED_NOT_BROADCAST '+JSON.stringify({
+              bytes:signed.serialize().length,
+              instructions:signed.message.compiledInstructions.length,
+              lastBlockhash:signed.message.recentBlockhash
+            }));
+            const result=await conn.simulateTransaction(signed,{sigVerify:true,replaceRecentBlockhash:false,commitment:'confirmed'});
+            console.log('PUMPSWAP_PRECHECK_RESULT '+JSON.stringify({
+              err:result.value.err,units:result.value.unitsConsumed,
+              logs:(result.value.logs||[]).slice(-40),
+              fee:result.value.fee
+            }).slice(0,8500));
+            if(result.value.err)throw Error('PUMPSWAP_PREFLIGHT_REJECTED');
+            console.log('PUMPSWAP_SIGNED_SIMULATION_PASS_NO_BROADCAST');
+          })().catch(e=>{console.error('PUMPSWAP_DIAGNOSTIC_STOPPED '+String(e.message).slice(0,250));process.exitCode=1});
+          NODE
