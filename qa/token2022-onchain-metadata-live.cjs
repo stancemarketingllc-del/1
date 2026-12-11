@@ -129,7 +129,7 @@ async function main(){
   ['UPDATE_METADATA_NAME',update,[]],
   ['REVOKE_UPDATE_AUTHORITY',revoke,[]],
  ]){
-  if(tx.serializeMessage().length>1150)throw Error('INSTRUCTION_MESSAGE_TOO_LARGE_'+name);
+  // Transaction size is checked after assigning the recent blockhash and payer.
   if(!live && name!=='CREATE_ONCHAIN_METADATA') {
    record(name+'_BUILDER_PASS',{instructionCount:tx.instructions.length,notBroadcast:true});
    continue;
