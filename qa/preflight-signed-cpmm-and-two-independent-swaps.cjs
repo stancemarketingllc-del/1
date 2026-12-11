@@ -13,8 +13,10 @@ const BN=req('bn.js'),bs58=req('bs58');
 const RaydiumSwap=req('./RaydiumSwap').default;
 const RAY='4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R';
 const BONK='DezXAZ8z7PnrnRJjz3wXBoRgixCaKG7YaB1pPB263';
+const USDC='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const WSOL='So11111111111111111111111111111111111111112';
 const PROGRAM=CREATE_CPMM_POOL_PROGRAM.toBase58();
+const AMM_PROGRAM='675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8';
 const OWNER='J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb';
 const rpc=process.env.RPC_URL;
 if(!rpc||!/^https:\/\//.test(rpc))throw Error('MAINNET_RPC_REQUIRED');
@@ -32,11 +34,13 @@ async function getPool(mint){
   if(!response.ok)throw Error('RAYDIUM_POOL_SEARCH_HTTP_'+response.status);
   const j=await response.json();
   const pools=j.data?.data||[];
-  const hits=pools.filter(p=>p.programId===PROGRAM &&
+  const hits=pools.filter(p=>
+    [PROGRAM,AMM_PROGRAM].includes(p.programId) &&
     [p.mintA?.address,p.mintB?.address].includes(mint)&&
     [p.mintA?.address,p.mintB?.address].includes(WSOL));
   return hits[0]?{
     id:hits[0].id,programId:hits[0].programId,
+    poolType:hits[0].programId===PROGRAM?'CPMM':'AMM',
     mintA:hits[0].mintA?.address,mintB:hits[0].mintB?.address,
     liquidity:hits[0].tvl||null,
   }:null;
@@ -56,9 +60,9 @@ async function main(){
   for(const key of ['sendRawTransaction','sendTransaction','sendEncodedTransaction'])
     conn[key]=()=>{throw Error('MAINNET_BROADCAST_PROHIBITED_IN_PREVIEW')};
   const second=Keypair.generate(); // NEVER funded; its secret never logged/persisted.
-  const [ownerBalance,poolRAY,poolBONK,mintAccount,ownerRAY,feeConfigs]=await Promise.all([
+  const [ownerBalance,poolRAY,poolBONK,poolUSDC,mintAccount,ownerRAY,feeConfigs]=await Promise.all([
     conn.getBalance(owner.publicKey,'finalized'),
-    getPool(RAY),getPool(BONK),
+    getPool(RAY),getPool(BONK),getPool(USDC),
     conn.getParsedAccountInfo(new PublicKey(RAY),'finalized'),
     conn.getParsedTokenAccountsByOwner(owner.publicKey,{mint:new PublicKey(RAY)},'finalized'),
     // Uses the actual installed SDK and current config, not a hardcoded fee.
@@ -69,23 +73,25 @@ async function main(){
   ]);
   report.walletSolLamports=ownerBalance;
   report.assetBalances.RAY=(ownerRAY.value||[]).map(x=>x.account.data.parsed.info.tokenAmount.amount);
-  report.pools={RAY:poolRAY,BONK:poolBONK};
+  report.pools={RAY:poolRAY,BONK:poolBONK,USDC:poolUSDC};
   report.sdkFeeAccount=CREATE_CPMM_POOL_FEE_ACC.toBase58();
-  if(!poolRAY||!poolBONK)throw Error('DISTINCT_VERIFIED_MAINNET_CPMM_POOLS_NOT_FOUND');
+  const secondPool=poolUSDC||poolBONK;
+  const secondMint=poolUSDC?USDC:BONK;
+  if(!poolRAY||!secondPool)throw Error('DISTINCT_VERIFIED_MAINNET_RAYDIUM_POOLS_NOT_FOUND');
   const runBuild=async(signer,mint,pool)=>{
     const swap=new RaydiumSwap(rpc,bs58.encode(signer.secretKey));
     swap.connection=conn;
-    const tx=await swap.buildTx('buy',0.001,mint,{id:pool.id},'CPMM',0.03);
+    const tx=await swap.buildTx('buy',0.001,mint,{id:pool.id},pool.poolType,0.03);
     if(!(tx instanceof VersionedTransaction))throw Error('DEX_BUILDER_DID_NOT_RETURN_V0');
     if(!tx.message.staticAccountKeys[0].equals(signer.publicKey))
       throw Error('DEX_BUILDER_PAYER_MISMATCH');
     if(tx.signatures[0].every(x=>x===0))throw Error('DEX_BUILDER_UNSIGNED');
     const programs=tx.message.compiledInstructions.map(ix=>
       tx.message.staticAccountKeys[ix.programIdIndex]?.toBase58()||'address-lookup');
-    if(!programs.includes(PROGRAM))throw Error('DEX_BUILDER_WRONG_PROGRAM');
+    if(!programs.includes(pool.programId))throw Error('DEX_BUILDER_WRONG_PROGRAM');
     return {
       token:mint,poolId:pool.id,signed:true,payerRole:signer===owner?'admin':'ephemeral',
-      instructionCount:programs.length,hasCpmmProgram:true,
+      instructionCount:programs.length,programId:pool.programId,poolType:pool.poolType,
       blockhashValid:(await conn.isBlockhashValid(
         tx.message.recentBlockhash,{commitment:'confirmed'})).value,
       txBytes:tx.serialize().length,
@@ -93,7 +99,7 @@ async function main(){
   };
   for(const [name,signer,mint,pool] of [
     ['main_wallet_RAY_buy',owner,RAY,poolRAY],
-    ['unfunded_temporary_wallet_BONK_buy',second,BONK,poolBONK]
+    ['unfunded_temporary_wallet_independent_buy',second,secondMint,secondPool]
   ]){
     try{report.attempts[name]={ok:true,...await runBuild(signer,mint,pool)}}
     catch(e){report.attempts[name]={ok:false,reason:redact(e)}}
