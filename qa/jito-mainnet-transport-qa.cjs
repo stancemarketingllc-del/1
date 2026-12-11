@@ -99,7 +99,9 @@ async function run(){
   ]);
   // Require a healthy margin so this cannot drain the owner's main wallet.
   if(balance<1_000_000)throw Error('OWNER_BALANCE_TOO_LOW_NO_SEND_'+balance);
-  const {context,value:block}=await conn.getLatestBlockhashAndContext('confirmed');
+  // Use finalized blockhash for multi-backend RPC consistency: the previous
+  // confirmed hash was unknown to the load balancer's simulation backend.
+  const {context,value:block}=await conn.getLatestBlockhashAndContext('finalized');
   const message=new TransactionMessage({
     payerKey:owner.publicKey,
     recentBlockhash:block.blockhash,
