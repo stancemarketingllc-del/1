@@ -19,10 +19,10 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: gamblerspassion/home-internet-match
-          ref: 393bd39f318208f9a82b32301724db01654185aa
+          ref: f1d1b54d71d3997ff8199e51e0c1892d718bdaef
           persist-credentials: false
       - name: Verify candidate
-        run: test "$(git rev-parse HEAD)" = 393bd39f318208f9a82b32301724db01654185aa
+        run: test "$(git rev-parse HEAD)" = f1d1b54d71d3997ff8199e51e0c1892d718bdaef
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
