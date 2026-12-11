@@ -80,8 +80,20 @@ async function main(){
  if(typeof buildCreateTx!=='function')throw Error('PRODUCTION_PUMP_CREATE_BUILDER_NOT_EXPORTED');
  const tx=await buildCreateTx(owner,mint,URI);
  if(!(tx instanceof VersionedTransaction))throw Error('PUMPPORTAL_DID_NOT_RETURN_V0');
- if(tx.message.addressTableLookups.length>0)throw Error('PUMP_CREATE_USES_UNVERIFIED_LOOKUP_TABLE');
- const keys=tx.message.staticAccountKeys.map(k=>k.toBase58());
+ const lookupAccounts=[];
+ for(const lookup of tx.message.addressTableLookups){
+  const response=await conn.getAddressLookupTable(lookup.accountKey);
+  if(!response.value)throw Error('PUMP_CREATE_LOOKUP_TABLE_NOT_FOUND_'+lookup.accountKey.toBase58());
+  if(response.value.state.deactivationSlot!==18446744073709551615n)
+   throw Error('PUMP_CREATE_DEACTIVATED_LOOKUP_TABLE');
+  lookupAccounts.push(response.value);
+ }
+ const accountKeys=tx.message.getAccountKeys({addressLookupTableAccounts:lookupAccounts});
+ const keys=Array.from({length:accountKeys.length},(_,i)=>accountKeys.get(i).toBase58());
+ emit('LOOKUP_TABLE_ACCOUNTS_RESOLVED_READONLY',{
+   lookupTables:tx.message.addressTableLookups.map(l=>l.accountKey.toBase58()),
+   resolvedKeyCount:keys.length
+ });
  if(keys[0]!==OWNER||!keys.includes(report.mint))throw Error('PUMP_CREATE_UNEXPECTED_PAYER_OR_MINT');
  const programIds=[...new Set(tx.message.compiledInstructions.map(i=>keys[i.programIdIndex]))];
  const allow=new Set([PUMP,METAPLEX,TOKEN_PROGRAM_ID.toBase58(),TOKEN_2022_PROGRAM_ID.toBase58(),
