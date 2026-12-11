@@ -1,0 +1,39 @@
+name: Full bot dashboard/API lifecycle acceptance (NO BROADCAST)
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/full-bot-dashboard-api-acceptance-2026-12-11.yml]
+permissions:
+  contents: read
+jobs:
+  dashboard-api:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      CI: 'true'
+      RPC_URL: https://api.mainnet-beta.solana.com
+      NODE_ENV: development
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: f2223c6b7b794a7af2d058fec97a68f45b2e651f
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install locked dashboard and backend dependencies
+        run: |
+          cd bot && npm ci --ignore-scripts --no-audit --no-fund
+          cd src && npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run actual Next.js API integration acceptance tests (synthetic, no funded wallet)
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = true
+          test "$JITO_ENABLED" = false
+          test -z "${QA_WALLET_BACKUP_JSON:-}"
+          ./node_modules/.bin/playwright test tests/integration/full-capability.test.ts --project=api --workers=1 --reporter=line
