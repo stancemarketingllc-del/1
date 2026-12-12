@@ -22,7 +22,7 @@ const good=(s,index)=>({
 });
 function complete(){
   let s=newLedger();
-  for(let i=0;i<4;i++)s=addVerifiedReceipt(s,good(nextIntent(s),i));
+  for(let i=0;i<8;i++)s=addVerifiedReceipt(s,good(nextIntent(s),i));
   return s;
 }
 test('Order accepts each actual winning router, never forces it',()=>{
@@ -66,15 +66,47 @@ test('Build fails invalid lookup-table format',()=>{
 });
 test('Initial test cannot sell before proving source acquisition',()=>{
   const s=newLedger();
-  assert.equal(nextIntent(s).leg,'order-buy');
+  assert.equal(nextIntent(s).leg,'order-buy-a');
   assert.equal(s.step,0);
 });
-test('Four different finalized original receipts complete four independent legs',()=>{
+test('Eight distinct finalized receipts cover same-path and cross-path closures',()=>{
   const s=complete();
   assert.equal(outcome(s).complete,true);
-  assert.equal(outcome(s).finalizedTransactions,4);
+  assert.equal(outcome(s).finalizedTransactions,8);
   assert.equal(outcome(s).closedOwnedTestPositions,true);
-  assert.equal(outcome(s).buildFinalized,2);
+  assert.equal(outcome(s).buildFinalized,4);
+  assert.equal(outcome(s).orderFinalized,4);
+  assert.equal(outcome(s).scenarios.crossMethodExits,true);
+});
+test('Eight independent inputs use expected venues, direction, and source only',()=>{
+  let s=newLedger();
+  const expected=[
+    ['order-buy-a','buy','order','1000000'],
+    ['build-buy-a','buy','build','1000000'],
+    ['build-sell-a','sell','build','25000'],
+    ['order-sell-a','sell','order','25000'],
+    ['order-buy-cross','buy','order','1000000'],
+    ['build-sell-cross','sell','build','25000'],
+    ['build-buy-cross','buy','build','1000000'],
+    ['order-sell-cross','sell','order','25000'],
+  ];
+  for(const [leg,direction,channel,amount] of expected){
+    const i=nextIntent(s);
+    assert.deepEqual([i.leg,i.direction,i.channel,i.inputAmountBaseUnits],
+      [leg,direction,channel,amount]);
+    s=addVerifiedReceipt(s,good(i,s.step));
+  }
+  assert.equal(outcome(s).complete,true);
+  assert.equal(outcome(s).closedOwnedTestPositions,true);
+});
+test('Cross-path sell cannot consume a previous trade or preexisting USDC',()=>{
+  let s=newLedger();
+  for(let i=0;i<5;i++)s=addVerifiedReceipt(s,good(nextIntent(s),i));
+  const i=nextIntent(s);
+  assert.equal(i.leg,'build-sell-cross');
+  assert.equal(i.inputAmountBaseUnits,'25000');
+  assert.throws(()=>addVerifiedReceipt(s,{...good(i,5),
+    inputAmountBaseUnits:'50000'}),/INPUT_MISMATCH/);
 });
 test('An unknown submitted outcome stops the series',()=>{
   const s=newLedger(),intent=nextIntent(s);
@@ -84,7 +116,7 @@ test('An unknown submitted outcome stops the series',()=>{
 test('A receipt from another leg cannot unlock next leg',()=>{
   const s=newLedger(),intent=nextIntent(s);
   assert.throws(()=>addVerifiedReceipt(s,{...good(intent,0),
-    leg:'build-buy'}),/WRONG_RECEIPT_LEG/);
+    leg:'build-buy-a'}),/WRONG_RECEIPT_LEG/);
 });
 test('A forged or unverified message cannot unlock the next leg',()=>{
   const s=newLedger(),intent=nextIntent(s);
@@ -117,7 +149,7 @@ test('Build receipt cannot be attributed to a non-Metis route',()=>{
   assert.throws(()=>addVerifiedReceipt(s,{...good(nextIntent(s),1),
     router:'dflow'}),/MUST_BE_METIS/);
 });
-test('Completed ledger cannot authorize a fifth test transaction',()=>{
+test('Completed ledger cannot authorize a ninth test transaction',()=>{
   const s=complete();
   assert.equal(nextIntent(s),null);
   assert.throws(()=>addVerifiedReceipt(s,good({leg:'extra',channel:'order',
