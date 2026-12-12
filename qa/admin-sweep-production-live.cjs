@@ -2,7 +2,7 @@
 /**
  * Manually approved, real mainnet consolidation of only inventoried wallets
  * with keypairs already stored as GitHub ENV secrets. Recipient is ALWAYS
- * the public key DERIVED FROM the ADMIN_WALLET_PRIVATE_KEY signer. Never
+ * the public key DERIVED FROM QA_WALLET_BACKUP_JSON (the session admin). Never
  * accepts a destination wallet from an untrusted address argument.
  *
  * Sends are delegated to the pinned production bot custody implementation:
@@ -11,7 +11,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {createRequire}=require('node:module');
 const {signerInventory}=require('./admin-sweep-key-utils.cjs');
-const {Connection,Keypair}=createRequire(path.resolve('bot/src/package.json'))('@solana/web3.js');
+const {Connection,Keypair,Transaction,SystemProgram}=createRequire(path.resolve('bot/src/package.json'))('@solana/web3.js');
 const requireBot=createRequire(path.resolve('bot/src/package.json'));
 const bs58=requireBot('bs58');
 const {getAssociatedTokenAddressSync}=requireBot('@solana/spl-token');
@@ -69,19 +69,32 @@ async function main(){
  const adminBefore=await conn.getBalance(admin.publicKey,'finalized');
  if(adminBefore<30_000_000)throw Error('ADMIN_NEEDS_0_03_SOL_BEFORE_RECOVERY_FEES');
  const {readCustodyTokenInventory}=requireBot('./custodyInventory');
- const liveSources=[],mints=new Map();
+ const liveSources=[],fullSources=[],frozenSources=[],mints=new Map();
  let totalTokenAccounts=0,totalTransfers=0;
  for(const s of secrets.sources){
   const kp=Keypair.fromSecretKey(Uint8Array.from(s.secret));
   const sourceBalance=await conn.getBalance(kp.publicKey,'confirmed');
   const inventory=await readCustodyTokenInventory(conn,kp.publicKey);
   if(sourceBalance===0&&inventory.length===0)continue;
-  liveSources.push({keypair:kp,secretSource:s.name,address:s.address,sol:sourceBalance,
-    tokenAccounts:inventory.length,nonzero:inventory.filter(x=>x.amount>0n).length});
+  const frozenNonzero=inventory.filter(t=>t.isFrozen&&t.amount>0n);
+  const entry={keypair:kp,secretSource:s.name,address:s.address,sol:sourceBalance,
+    tokenAccounts:inventory.length,nonzero:inventory.filter(x=>x.amount>0n).length,
+    frozenNonzero:frozenNonzero.length,
+    originalInventory:inventory.map(t=>({
+      address:t.address.toBase58(),mint:t.mint.toBase58(),amount:t.amount.toString(),
+      frozen:t.isFrozen,program:t.programId.toBase58()
+    }))};
+  liveSources.push(entry);
+  if(frozenNonzero.length>0){
+   // This mint's thaw authority is NOT controlled by the owner/admin; never
+   // burn, transfer, close, or modify frozen accounts. A separate signed SOL
+   // system transfer can leave every existing token account untouched.
+   frozenSources.push(entry);
+   continue;
+  }
+  fullSources.push(entry);
   totalTokenAccounts+=inventory.length;
   for(const token of inventory){
-   if(token.isFrozen&&token.amount>0n)
-    throw Error('FROZEN_SOURCE_TOKEN_REQUIRES_MANUAL_RECOVERY_'+s.address);
    if(token.amount>0n){
     totalTransfers++;
     const key=token.mint.toBase58()+'|'+token.programId.toBase58();
@@ -110,7 +123,8 @@ async function main(){
   throw Error('ADMIN_WALLET_BALANCE_TOO_LOW_FOR_WORST_CASE_RENT_BUDGET_NO_SEND');
  phase='approved_to_broadcast';
  const plan={sources:liveSources.map(x=>({address:x.address,lamports:x.sol,
-    tokens:x.tokenAccounts,nonzeroTokens:x.nonzero})),
+    tokens:x.tokenAccounts,nonzeroTokens:x.nonzero,frozenNonzero:x.frozenNonzero,
+    recoveryMode:x.frozenNonzero>0?'SOL_ONLY_RETAIN_ALL_FROZEN_TOKENS':'FULL_TOKEN_AND_SOL'})),
    missingPreviouslyActiveSigners:missing,estimatedTransactionsUpperBound:totalTransfers+totalTokenAccounts+newAtas.length+liveSources.length,
    newAdminAtaCount:newAtas.length,estimatedConservativeFeeAndRentCapLamports:boundLamports,
    userApprovedMaximumLamports:budgetLamports,startingAdminLamports:adminBefore,
@@ -128,40 +142,94 @@ async function main(){
  if(swapConfig.DRY_RUN||swapConfig.JITO_ENABLED||
   swapConfig.SESSION_DIR!==process.env.SESSION_DIR)
   throw Error('UNSAFE_PRODUCTION_CUSTODY_CONFIG');
- const {closeTokenAccountsAndSendBalance}=requireBot('./addedOptions');
+ const {closeTokenAccountsAndSendBalance,calculateExactClosingSolLamports}=requireBot('./addedOptions');
+ const {sendSol}=requireBot('./utility');
  const {listCustodyJournal}=requireBot('./custodyJournal');
  const adminW=Wallet.fromPrivateKey(bs58.encode(admin.secretKey),0);
- const sourcesW=liveSources.map((s,i)=>Wallet.fromPrivateKey(bs58.encode(s.keypair.secretKey),i+1));
+ const sourcesW=fullSources.map((s,i)=>Wallet.fromPrivateKey(bs58.encode(s.keypair.secretKey),i+1));
  phase='real_custody_send_in_progress';
  transfersStarted=true;
  write({plan,sendStarted:true});
- // WARNING: production helper explicitly forbids token burns and will not
- // drain SOL until source tokens are transferred and accounts closed.
- await closeTokenAccountsAndSendBalance(adminW,sourcesW,
-  'So11111111111111111111111111111111111111112',conn);
+ // Normal source path: production custody transfers tokens first, closes
+ // their empty accounts, and only then moves the remaining SOL.
+ if(sourcesW.length){
+  await closeTokenAccountsAndSendBalance(adminW,sourcesW,
+   'So11111111111111111111111111111111111111112',conn);
+ }
+ phase='frozen_account_sol_only_recovery';
+ for(const s of frozenSources){
+  // The freeze authorities are third parties. Their token accounts must
+  // remain byte-for-byte unchanged by this sweep; never send token instructions.
+  const before=await readCustodyTokenInventory(conn,s.keypair.publicKey);
+  const normalize=rows=>rows.map(t=>({
+   address:t.address.toBase58(),mint:t.mint.toBase58(),
+   amount:t.amount.toString(),frozen:t.isFrozen,program:t.programId.toBase58()
+  })).sort((a,b)=>a.address.localeCompare(b.address));
+  if(JSON.stringify(normalize(before))!==JSON.stringify([...s.originalInventory].sort((a,b)=>a.address.localeCompare(b.address))))
+   throw Error('FROZEN_SOURCE_INVENTORY_CHANGED_NO_SEND_'+s.address);
+  const balance=await conn.getBalance(s.keypair.publicKey,'confirmed');
+  let signature=null,sendLamports=0,feeLamports=0;
+  if(balance>0){
+   const blockhash=await conn.getLatestBlockhash('confirmed');
+   const feeProbe=new Transaction({feePayer:s.keypair.publicKey,
+    recentBlockhash:blockhash.blockhash}).add(SystemProgram.transfer({
+     fromPubkey:s.keypair.publicKey,toPubkey:admin.publicKey,lamports:1
+    }));
+   const feeResult=await conn.getFeeForMessage(feeProbe.compileMessage(),'confirmed');
+   if(feeResult.value===null||feeResult.value===undefined)
+    throw Error('SOURCE_SOL_SWEEP_FEE_UNAVAILABLE_NO_SEND_'+s.address);
+   feeLamports=feeResult.value;
+   sendLamports=calculateExactClosingSolLamports(balance,feeLamports);
+   if(sendLamports>0){
+    const srcW=Wallet.fromPrivateKey(bs58.encode(s.keypair.secretKey),0);
+    // submitCustodyTransfer inside sendSol persists the one signed signature
+    // before broadcast. Unknown outcomes must be reconciled, never retried.
+    signature=await sendSol(srcW,admin.publicKey,sendLamports/1e9,conn,sendLamports);
+   }
+  }
+  let remaining=await conn.getBalance(s.keypair.publicKey,'confirmed');
+  if(sendLamports>0){
+   for(let attempt=0;remaining!==0&&attempt<5;attempt++){
+    await new Promise(ok=>setTimeout(ok,500));
+    remaining=await conn.getBalance(s.keypair.publicKey,'confirmed');
+   }
+   if(remaining!==0)throw Error('SOURCE_SOL_SWEEP_UNCONFIRMED_NO_RETRY_'+s.address);
+  }
+  const afterward=await readCustodyTokenInventory(conn,s.keypair.publicKey);
+  if(JSON.stringify(normalize(afterward))!==JSON.stringify(normalize(before)))
+   throw Error('FROZEN_TOKEN_ACCOUNT_CHANGED_RECONCILE_'+s.address);
+  verified.push({wallet:s.address,mode:'SOL_ONLY_FROZEN_TOKENS_UNTOUCHED',
+   signature,transferredLamports:sendLamports,feeLamports,
+   remainingLamports:remaining,openTokenAccounts:afterward.length,
+   frozenTokenAccounts:afterward.filter(t=>t.isFrozen).length});
+  write({plan,sendStarted:true});
+ }
  phase='post_sweep_verification';
- for(const s of liveSources){
+ for(const s of fullSources){
   const remaining=await conn.getBalance(s.keypair.publicKey,'confirmed');
   const tokens=await readCustodyTokenInventory(conn,s.keypair.publicKey);
   if(tokens.length>0||remaining>10_000)throw Error('RESIDUAL_CUSTODY_NOT_SETTLED_'+s.address);
-  verified.push({wallet:s.address,remainingLamports:remaining,openTokenAccounts:tokens.length});
+  verified.push({wallet:s.address,mode:'FULL',remainingLamports:remaining,openTokenAccounts:tokens.length});
   write({plan,sendStarted:true});
  }
  const journal=listCustodyJournal(process.env.BOT_SESSION_ID);
  journalStatus=journal.some(x=>x.state!=='confirmed')?'unresolved':'confirmed';
  const adminAfter=await conn.getBalance(admin.publicKey,'finalized');
  if(journalStatus!=='confirmed')throw Error('CUSTODY_JOURNAL_UNRESOLVED_MANUAL_RECONCILIATION');
- phase='verified_complete';
+ phase=(missing.length||frozenSources.length)?'verified_partial_recovery':'verified_complete';
  write({plan,sendStarted:true,adminAfterLamports:adminAfter,
   signatures:journal.map(x=>({signature:x.signature,state:x.state,payer:x.payer})),
   readyForTwoLaps:adminAfter>=40_000_000,
-  completeHistoricalConsolidation:missing.length===0,
+  completeHistoricalConsolidation:missing.length===0&&frozenSources.length===0,
+  frozenTokenAccountsUntouched:frozenSources.reduce((sum,x)=>sum+x.frozenNonzero,0),
   incompleteDueToMissingKeys:missing.length>0});
  console.log('ADMIN_SWEEP_LIVE_RECOVERY_SUCCESS '+JSON.stringify({
   admin:adminAddress,sourceWalletsRecovered:verified.length,
   adminAfterLamports:adminAfter,remainingUncoveredKeys:missing.length,
   verifiedJournalReceipts:journal.length,readyForTwoLaps:adminAfter>=40_000_000,
-  allHistoricSourceKeysPresent:missing.length===0}));
+  allHistoricSourceKeysPresent:missing.length===0,
+  blockedTokenSources:frozenSources.map(x=>x.address),
+  fullConsolidationComplete:missing.length===0&&frozenSources.length===0}));
 }
 main().catch(e=>{
  phase='stopped_for_review';
