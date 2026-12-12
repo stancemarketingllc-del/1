@@ -1,20 +1,12 @@
 name: LIVE - Two Trading Rounds and Full Fund Recovery
 # The push job only validates YAML registration and script syntax.
-# Real mainnet sends require an explicit owner-triggered approval dropdown.
+# Manual GitHub Actions Run workflow click is the explicit real-mainnet authorization;
+# commits/pushes are read-only, reruns are forbidden, and live sends cannot auto-trigger.
 on:
   push:
     branches: [main]
     paths: ['.github/workflows/two-lap-trading-recovery-qa.yml']
   workflow_dispatch:
-    inputs:
-      approval:
-        description: 'REAL MAINNET: two fresh wallets; RAY+USDC buy/sell, token closure, SOL recovery. 0.025 SOL minimum before each round.'
-        required: true
-        type: choice
-        default: NOT_AUTHORIZED
-        options:
-          - NOT_AUTHORIZED
-          - AUTHORIZE_TWO_REAL_TRADING_ROUNDS
 
 permissions:
   contents: read
@@ -91,7 +83,7 @@ jobs:
           retention-days: 14
 
   funded-two-rounds:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.approval == 'AUTHORIZE_TWO_REAL_TRADING_ROUNDS' && github.run_attempt == 1 }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.run_attempt == 1 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 24
     environment:
