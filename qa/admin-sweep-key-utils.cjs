@@ -3,7 +3,8 @@
 // Public addresses may be logged; private material and JSON secret values never are.
 const crypto=require('node:crypto');
 const alphabet='123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
-const ADMIN_NAMES=['ADMIN_WALLET_PRIVATE_KEY','ADMIN_WALLET_KEYPAIR_JSON','ADMIN_WALLET_KEYPAIR','ADMIN_KEYPAIR_JSON','ADMIN_KEYPAIR','MAIN_WALLET_PRIVATE_KEY','MAIN_WALLET_KEYPAIR_JSON','MAIN_WALLET_KEYPAIR'];
+const ADMIN_NAMES=['QA_WALLET_BACKUP_JSON'];
+const EXPECTED_QA_ADMIN='J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb';
 function from58(s) {
  if(typeof s!=='string'||!/^[1-9A-HJ-NP-Za-km-z]+$/.test(s))throw Error('INVALID_BASE58');
  let n=0n;for(const c of s)n=n*58n+BigInt(alphabet.indexOf(c));
@@ -66,8 +67,9 @@ function signerInventory(env=process.env){
  const aKeys=[...new Set(adminRecords.map(x=>x.address))];
  if(aKeys.length>1)throw Error('MULTIPLE_CONFLICTING_ADMIN_SIGNERS_IN_ENV');
  const admin=adminRecords.length?adminRecords[0]:null;
+ if(admin&&admin.address!==EXPECTED_QA_ADMIN)throw Error('QA_ADMIN_SIGNER_UNEXPECTED_PUBLIC_ADDRESS');
  const sources=[];
- for(const [name,raw] of [['QA_WALLET_BACKUP_JSON',env.QA_WALLET_BACKUP_JSON],['SWEEP_FUNDER_KEY',env.SWEEP_FUNDER_KEY]]){
+ for(const [name,raw] of [['SWEEP_FUNDER_KEY',env.SWEEP_FUNDER_KEY]]){
   if(raw)sources.push({name,...bytesFrom(raw)});
  }
  for(const x of parseBundle(env.SWEEP_WALLETS_JSON||'')){
@@ -75,7 +77,10 @@ function signerInventory(env=process.env){
   catch{throw Error('SWEEP_WALLETS_JSON_CONTAINS_INVALID_SOURCE')}
  }
  const uniq=new Map();
- for(const src of sources)if(!uniq.has(src.address))uniq.set(src.address,src);
+ for(const src of sources){
+  if(admin&&src.address===admin.address)throw Error('ADMIN_CANNOT_APPEAR_IN_SOURCE_KEY_BUNDLE');
+  if(!uniq.has(src.address))uniq.set(src.address,src);
+ }
  return {admin,adminNames:adminRecords.map(x=>x.name),sources:[...uniq.values()],deduplicatedSourceCount:sources.length-uniq.size};
 }
 module.exports={bytesFrom,to58,signerInventory};
