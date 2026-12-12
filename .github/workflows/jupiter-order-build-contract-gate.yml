@@ -27,26 +27,30 @@ jobs:
           node --check qa/jupiter-order-build-contracts.test.cjs
           node --test qa/jupiter-order-build-contracts.test.cjs
           echo 'ORDER_AND_BUILD_EIGHT_LEG_CONTRACT_GATES_PASSED_NO_BROADCAST'
-      - name: Verify obsolete four-leg funded job is disabled while eight-leg funding is unavailable
+      - name: Verify existing funded Action uses the eight-leg execution mode and manual approval
         shell: bash
         run: |
           set -euo pipefail
           node <<'JS'
           const fs=require('node:fs');
           const yml=fs.readFileSync('.github/workflows/jupiter-order-build-mainnet-funded.yml','utf8');
-          if(!yml.includes('if: '+'\u0024{{ false }}'))
-            throw Error('OBSOLETE_FUNDED_JOB_MUST_REMAIN_DISABLED');
+          if(!yml.includes("inputs.live_approval == 'I_AUTHORIZE_EIGHT_FUNDED_SPOT_SWAPS'"))
+            throw Error('EIGHT_LEG_MANUAL_APPROVAL_REQUIRED');
           if(!fs.readFileSync('qa/jupiter-order-build-funded-qa.cjs','utf8').includes("process.env.GITHUB_RUN_ATTEMPT!=='1'"))
             throw Error('EXECUTOR_REPLAY_PREVENTION_GUARD_MISSING');
-          if(!yml.includes('ACCEPTANCE_LANE: order-build-4leg'))
-            throw Error('OBSOLETE_FOUR_LEG_WORKFLOW_NOT_IDENTIFIED');
+          if(!yml.includes('ACCEPTANCE_LANE: order-build-8leg'))
+            throw Error('FUNDED_EIGHT_LEG_MODE_NOT_SELECTED');
           if(!yml.includes('qa/jupiter-order-build-funded-qa.cjs --preflight'))
             throw Error('PRE_SIGN_PREFLIGHT_MISSING');
           if(!yml.includes('QA_WALLET_BACKUP_JSON:'))
             throw Error('PROTECTED_SIGNER_SCOPE_NOT_FOUND');
+          if(!yml.includes('github.run_attempt == 1'))
+            throw Error('FUNDED_WORKFLOW_RERUN_GUARD_MISSING');
+          if(!yml.includes('EIGHT_DISTINCT_MAINNET_ORDER_BUILD_TRANSACTIONS_FINALIZED_AND_RECONCILED'))
+            throw Error('EIGHT_LEG_COMPLETION_MARKER_MISSING');
           if(!yml.includes('workflow_dispatch:'))
             throw Error('WORKFLOW_NOT_USER_TRIGGERED');
           if(yml.includes('on:\\n  push:'))
             throw Error('FUNDED_TEST_MUST_NEVER_RUN_ON_PUSH');
-          console.log('OBSOLETE_FUNDED_WORKFLOW_DISABLED_EIGHT_LEG_ACCOUNTING_VERIFIED');
+          console.log('EXISTING_EIGHT_LEG_FUNDED_WORKFLOW_MANUAL_APPROVAL_VERIFIED');
           JS
