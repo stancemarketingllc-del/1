@@ -1,41 +1,57 @@
-# Jupiter Order + Build — four-leg funded mainnet acceptance
+# Jupiter Order / Build — Eight-leg funded acceptance specification
 
-Status: **Ready for explicit owner-triggered funded acceptance**. The four-leg executor is implemented and GitHub's live API construction test succeeded; its 20/20 contract regressions pass. The workflow now requires `workflow_dispatch` from main and manual entry of `I_AUTHORIZE_FOUR_FUNDED_SPOT_SWAPS`. No funded evidence exists until four distinct finalized receipts and exact token reconciliation are reported. A quote, simulation, or provider HTTP success alone does not count.
+## Status
+Eight-leg acceptance logic committed and 22 read-only contract tests passed.
+**No eight-leg funded run has executed.** The obsolete four-leg funded job is disabled.
+The earlier real-money job (GitHub Actions run 48987361042) completed only one
+Order/Metis SOL→USDC buy (signature
+4oLbNCA7qo6gjrfhsV8zE73B9iak7LNEdSQERc28e6jPEyVYnqTEkAxnGTiwSzPXHkXohK1s99tQkww2XgdALUeG,
+0.001005437 SOL total debit and 58154 base units of USDC received); the Build
+buy stopped during signed simulation with no Build broadcast. That previously
+received USDC must remain a separately accounted baseline, never included in a
+new test's purchases.
 
-## Scope
+## Eight legitimate single-wallet mainnet transactions
 
-Prove distinct legitimate single-wallet spot paths rather than a one-transaction smoke test, while **not** starting legacy maker, wash-volume, holder-boosting, or multiwallet strategies.
+1. **order-buy-a**: Jupiter unrestricted Order buy, 0.001 SOL.
+2. **build-buy-a**: Jupiter Metis Build buy, 0.001 SOL.
+3. **build-sell-a**: Build sell exactly the USDC finalized in #2.
+4. **order-sell-a**: Order sell exactly the USDC finalized in #1.
+5. **order-buy-cross**: Order buy, 0.001 SOL.
+6. **build-sell-cross**: Build sell only the USDC finalized in #5.
+7. **build-buy-cross**: Build buy, 0.001 SOL.
+8. **order-sell-cross**: Order sell only the USDC finalized in #7.
 
-### Minimum independently signed and finalized transactions
+This exercises two execution paths for both buy and sell, plus opposite-path
+settlement and independent routing changes. No wash-volume, multiwallet, maker,
+holder-boosting, or scheduled-loop behavior is included.
 
-| Leg | API | Intent | Proof required |
-| --- | --- | --- | --- |
-| 1 | Jupiter Order → Execute | Independently authorized SOL→USDC purchase | Finalized signature, exact message and ownership/balance deltas |
-| 2 | Jupiter Build → own RPC submission | Independently authorized SOL→USDC purchase | Finalized signature, exact message and ownership/balance deltas |
-| 3 | Jupiter Build → own RPC submission | Sell only the verified acquisition from leg 2 | Finalized original signature, exact debit/credit and fee |
-| 4 | Jupiter Order → Execute | Sell only the verified acquisition from leg 1 | Finalized original signature, exact debit/credit and fee |
+## Acceptance proof required
+- Exactly eight distinct chain-finalized signatures, each with its own slot.
+- Exact on-chain original message match, correct wallet signer, mint and receipt deltas.
+- Each sale amount equals the bought amount from its named acquisition leg.
+- No duplicated signature, no retry of any submitted transaction of unknown outcome.
+- Final USDC balance equals **this run's** starting USDC balance, which may
+  include historical holdings from the failed earlier run.
+- Four buys each capped at 1,000,000 lamports of swap input; cumulative
+  observed native SOL debit on purchases limited to 12,000,000 lamports,
+  including potential rent and fee overhead. Report actual balances and fees.
+- Jupiter Order router must be recorded exactly as selected: Metis, JupiterZ,
+  DFlow, or OKX. Never claim any router that wasn't selected and finalized.
+- Build always uses Metis instructions and independent signed submission via
+  Solana RPC. This is not a Jito bundle test.
+- On RPC 429, expired blockhash, failed signed simulation, or ambiguous
+  confirmation, abort safely without creating duplicate transactions.
+- One full end-to-end funded job and a sanitized receipt artifact, not only
+  simulated receipts or separate non-funded quotes.
 
-For each leg, obtain new quotes and validate the actual API response. Verify funds after settlement before constructing the next leg. Stop completely on an unknown or failed outcome: do not generate or broadcast a replacement transaction. No looping. User approval and spend limits are mandatory. Do not claim the closing sale restored original SOL: report net SOL loss and any rent.
+## Current validation
+The eight-leg ledger unit suite passes 22 tests. The earlier live API probe
+verified actual Order and Build quote/instruction shapes. The Build code now
+refreshes its blockhash from its own submission RPC, because the previous
+Jupiter-provided hash was unknown to that RPC in the failure investigation.
+This particular change still requires a successful **funded** Build receipt
+before it can be declared proven.
 
-## Router-specific evidence
-
-The unrestricted `/order` API chooses its own winner from Metis, JupiterZ, DFlow, and OKX. Log the router **actually selected** and verify the transaction's top-level program/signers against the route before signing. The operator cannot guarantee each router is selected, and a different winning router is **not** proof of the requested router. Distinct router acceptance is earned only with independently finalized trades and matching original messages.
-
-The `/build` API is **Metis-only**. Build instructions are submitted through the operator's own RPC (or Jupiter transaction submit if specifically configured); they are **not** sent to `/execute`. A `forJitoBundle=true` Build quote is *Jito-compatible route filtering only*: it does not prove a bundle was actually sent to Jito.
-
-## Go/no-go checks
-
-1. Exact source commit pinned; no production merge or deployment.
-2. Independent preflight for all paths, signed-transaction safety review including RFQ cosigners.
-3. Per-leg hard input cap and total wallet debit cap; preserve fee reserve.
-4. Fsync evidence checkpoint before each single submission, with no automatic repost on unknown status.
-5. Independent chain reconciliation for each signature, mint ownership, token deltas, net native SOL and fees.
-6. Per-run balance reconciliation: total tokens sold must match acquired tokens, no leftover unaccounted position or unresolved signature.
-7. Live proof includes four unique signatures, finalization slots, selected router, input/output base units, network fees, net wallet change and explorer URLs.
-8. Owner must manually trigger the protected funded action once, entering the exact approval phrase. The 20/20 contract tests and live unsigned order/build preflight run again before the signer secret is loaded. Any failure = not accepted.
-
-## Existing evidence
-
-Earlier funded tests independently proved Raydium and Jupiter Metis execution through the QA harness. They do not prove Jupiter Build, JupiterZ, DFlow, OKX, mixed Order/Build session custody or the original production bot's entire workflow.
-
-The previous one-order funded action was not sufficient and was replaced with the four-leg manual workflow. No trade is scheduled or triggered by a code push. The acceptance run cannot be claimed complete until the four funded receipts are verified.
+Funding: manual, explicit user approval only. No automatic push-triggered
+transactions. Production bot is unchanged.
