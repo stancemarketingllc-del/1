@@ -43,7 +43,7 @@ async function main(){
  if(!expected||!(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(expected)))
   throw Error('CONFIRM_ADMIN_PUBLIC_ADDRESS_REQUIRED');
  const maximumSol=Number(process.env.MAX_ADMIN_RENT_AND_FEES_SOL);
- if(![0.05,0.15,0.30,0.50].includes(maximumSol))
+ if(![0.02].includes(maximumSol))
   throw Error('APPROVED_FEE_BUDGET_NOT_RECOGNIZED');
  const secrets=signerInventory();
  if(!secrets.admin)throw Error('QA_WALLET_BACKUP_JSON_SESSION_ADMIN_MISSING_IN_ENV');
