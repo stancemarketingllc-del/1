@@ -1,0 +1,34 @@
+name: Jupiter Order and Build four-leg contract gate - no broadcast
+on:
+  push:
+    branches: [main]
+    paths:
+      - qa/jupiter-order-build-contracts.cjs
+      - qa/jupiter-order-build-contracts.test.cjs
+      - .github/workflows/jupiter-order-build-contract-gate.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  independent-proofs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate both Jupiter contracts and four finalized transaction invariants
+        run: |
+          set -euo pipefail
+          node --check qa/jupiter-order-build-contracts.cjs
+          node --check qa/jupiter-order-build-contracts.test.cjs
+          node --test qa/jupiter-order-build-contracts.test.cjs
+          echo 'ORDER_AND_BUILD_FOUR_LEG_CONTRACT_GATES_PASSED_NO_BROADCAST'
+      - name: Ensure unfinished funded workflow is disabled
+        run: |
+          set -euo pipefail
+          grep -F 'if: ${{ false }}' .github/workflows/jupiter-order-build-mainnet-funded.yml
+          echo 'FUNDED_EXECUTION_REMAINS_CLOSED_PENDING_MULTILEG_ADAPTER_REVIEW'
