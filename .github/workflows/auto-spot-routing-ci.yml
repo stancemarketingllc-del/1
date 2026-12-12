@@ -1,0 +1,65 @@
+name: Automatic Spot Router - CODE + SWITCH TEST (NO BROADCAST)
+# This code gate cannot sign, submit, spend, or change production.
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/auto-spot-routing-ci.yml
+      - qa/auto-spot-routing-acceptance.cjs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-actual-bot-code:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      QA_BOT_SHA: b551b1a1a4516ff8cf004d5f87475be3bdc2a770
+      TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
+    steps:
+      - name: Checkout QA workflow and automated decision cases
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Checkout exact bot QA source - NOT production deployment
+        uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: b551b1a1a4516ff8cf004d5f87475be3bdc2a770
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install actual bot pinned dependencies without scripts
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify the exact bot source revision and QA syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C bot rev-parse HEAD)" = "$QA_BOT_SHA"
+          node --check qa/auto-spot-routing-acceptance.cjs
+          ./bot/src/node_modules/.bin/tsc --noEmit --project bot/src/tsconfig.json
+          echo 'EXACT_BOT_ROUTER_SOURCE_TYPECHECKED'
+      - name: Prove automatic direct and Jupiter choices, quote validation and timing
+        shell: bash
+        run: |
+          set -euo pipefail
+          export QA_PUBLIC_REPORT_PATH="$GITHUB_WORKSPACE/reports/auto-spot-selector-no-send.json"
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only \
+            qa/auto-spot-routing-acceptance.cjs --self-test
+          echo 'AUTO_SPOT_SWITCHER_BOTH_BRANCHES_PASS_NO_BROADCAST'
+      - name: Upload selector evidence without private keys
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: auto-spot-switcher-offline-proof
+          path: reports/auto-spot-selector-no-send.json
+          if-no-files-found: warn
+          retention-days: 14
