@@ -63,7 +63,7 @@ jobs:
         run: |
           ./node_modules/.bin/jest --config jest.config.js --runInBand --testPathPattern='authorized-auto-spot|spot-forward-routes' --verbose
           echo 'AUTHORIZED_AUTO_SPOT_REGRESSION_PASS'
-      - name: Verify the ACTUAL integrated auto spot planner on fresh mainnet buy and sell quotes
+      - name: Verify integrated THREE-WAY Raydium, Order and Build quotes on MAINNET - no signer
         shell: bash
         run: |
           set -euo pipefail
@@ -72,7 +72,7 @@ jobs:
           if [[ -n "${JUPITER_API_KEY:-}" ]]; then echo "::add-mask::$JUPITER_API_KEY"; fi
           node -r ./bot/src/node_modules/ts-node/register/transpile-only <<'JS'
           const {Connection}=require('./bot/src/node_modules/@solana/web3.js');
-          const {prepareAuthorizedAutoSpot}=require('./bot/src/authorizedAutoSpot.ts');
+          const {prepareForwardSpotPlan}=require('./bot/src/authorizedSpotForward.ts');
           const connection=new Connection(process.env.RPC_URL,{
             commitment:'confirmed',disableRetryOnRateLimit:true});
           const request={
@@ -83,21 +83,28 @@ jobs:
             for(const [direction,inputAmountBaseUnits] of [
               ['buy','1000000'],['sell','20000']
             ]){
-              const plan=await prepareAuthorizedAutoSpot({
+              const plan=await prepareForwardSpotPlan({
                 ...request,direction,inputAmountBaseUnits},connection);
               const result={
-                direction,selected:plan.selection.chosen,compared:plan.selection.compared,
-                eligible:plan.quotes.map(q=>q.venue),
+                direction,selected:plan.selection.venue,
+                router:plan.selection.router,comparedCount:plan.selection.comparedCount,
+                eligible:plan.quotes.map(q=>({venue:q.venue,router:q.router,
+                  feeLamports:q.estimatedNativeFeeLamports})),
                 unavailable:plan.unavailable,
-                quoteAndDecisionMs:plan.quoteAndDecisionMs,
-                payloadBoundToCorrectAdapter:plan.selection.chosen===plan.candidate.kind,
+                payloadBoundToCorrectAdapter:plan.selection.venue===plan.candidate.venue,
+                signed:false,broadcast:false,solSpent:0,
               };
-              if(!result.payloadBoundToCorrectAdapter)throw Error('REAL_VENUE_MISMATCH');
-              console.log('REAL_BOT_AUTO_SPOT_PLAN '+JSON.stringify(result));
+              if(!result.payloadBoundToCorrectAdapter||
+                  result.selected!=='raydium-direct'&&
+                  result.selected!=='jupiter-order'&&
+                  result.selected!=='jupiter-build')
+                throw Error('THREE_WAY_ADAPTER_MISMATCH');
+              console.log('REAL_BOT_THREE_WAY_SPOT_PLAN '+JSON.stringify(result));
             }
           })().catch(e=>{
-            console.error('REAL_BOT_AUTO_SPOT_PLAN_FAILED '+
-              String(e.message||e).split('https:')[0].slice(0,180));process.exitCode=1;
+            console.error('REAL_BOT_THREE_WAY_SPOT_PLAN_FAILED '+
+              String(e.message||e).split('https:')[0].slice(0,180));
+            process.exitCode=1;
           });
           JS
       - name: Verify no legacy session imports new spot module
