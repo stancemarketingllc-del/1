@@ -44,6 +44,7 @@ function checkSigner(){
 const chooser=()=>require('../bot/src/autoSpotRoute.ts');
 async function selfTest(){
   const {chooseAuthorizedSpotRoute:choose}=chooser();
+  const {assertSpotVenueDispatch:bind}=require('../bot/src/spotVenueIntent.ts');
   const request={inputMint:SOL,outputMint:RAY,inputAmountBaseUnits:'1000000'};
   const now=Date.now();
   const quote=(venue,out,fee='20000')=>({
@@ -73,6 +74,32 @@ async function selfTest(){
   assert.throws(()=>choose(request,[{...quote('jupiter','100000'),inputAmountBaseUnits:'2000000'}],{nowMs:now}),/STALE/);
   assert.throws(()=>choose(request,[],{nowMs:now}),/NO_EXECUTABLE/);
   log('STALE_MISMATCHED_EMPTY_ROUTES_REJECTED',{count:3});
+  // Prove that the selected adapter and route payload cannot be crossed.
+  const intent={inputMint:SOL,outputMint:RAY,inputAmountBaseUnits:'1000000',owner:OWNER};
+  const pool={id:CPMM_POOL,
+    programId:'CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C',
+    mintA:{address:SOL},mintB:{address:RAY}};
+  const direct={kind:'raydium-direct',pool,poolId:CPMM_POOL,poolType:'CPMM'};
+  const jupiter={kind:'jupiter',order:{
+    source:'jupiter-v2-unexecuted-order',router:'metis',messageVersion:'v0',
+    signed:false,broadcast:false,readyForAutomaticExecution:false,
+    inputMint:SOL,outputMint:RAY,inputAmountBaseUnits:'1000000',
+    expectedOutputAmountBaseUnits:'50100',taker:OWNER,feePayer:OWNER,
+    requiredSigners:[OWNER],transactionBase64:'A'.repeat(124),
+  }};
+  bind('raydium-direct',intent,direct);
+  bind('jupiter',intent,jupiter);
+  assert.throws(()=>bind('raydium-direct',intent,jupiter),/CROSS_VENUE/);
+  assert.throws(()=>bind('jupiter',intent,direct),/CROSS_VENUE/);
+  assert.throws(()=>bind('raydium-direct',intent,{...direct,pool:{...pool,
+    programId:'SomeUnknownDexProgram111111111111111111'}}),/PROGRAM_MISMATCH/);
+  assert.throws(()=>bind('raydium-direct',intent,{...direct,pool:{...pool,
+    mintA:{address:OWNER}}}),/MINT_MISMATCH/);
+  assert.throws(()=>bind('jupiter',intent,{...jupiter,
+    order:{...jupiter.order,outputMint:OWNER}}),/INTENT_MISMATCH/);
+  assert.throws(()=>bind('jupiter',intent,{...jupiter,
+    order:{...jupiter.order,router:'dflow'}}),/INTENT_MISMATCH/);
+  log('VENUE_DISPATCH_CROSS_WIRE_REJECTION_PASS',{valid:2,invalidRejected:6});
   results.passed=true;
 }
 async function ownedToken(conn,PublicKey){
@@ -362,6 +389,16 @@ async function quoteMatrix(){
     const clock=tick();
     const result=await quoteBoth({conn,key:disposableKey,sdk,BN,quoteCpmmExactInput,
       amount:sample.amount,inputMint:buy?SOL:RAY,outputMint:buy?RAY:SOL});
+    const {assertSpotVenueDispatch:bind}=require('../bot/src/spotVenueIntent.ts');
+    const intent={inputMint:buy?SOL:RAY,outputMint:buy?RAY:SOL,
+      inputAmountBaseUnits:sample.amount.toString(),owner:OWNER};
+    if(result.raydiumPool){
+      bind('raydium-direct',intent,{kind:'raydium-direct',pool:result.raydiumPool,
+        poolId:CPMM_POOL,poolType:'CPMM'});
+    }
+    if(result.jupiterOrder){
+      bind('jupiter',intent,{kind:'jupiter',order:result.jupiterOrder});
+    }
     const item={index:i+1,direction:sample.direction,
       inputBaseUnits:sample.amount.toString(),
       chosen:result.decision.chosen,compared:result.decision.compared,
@@ -445,6 +482,16 @@ async function liveTrade(){
     const inputMint=direction==='buy'?SOL:RAY, outputMint=direction==='buy'?RAY:SOL;
     const selected=await quoteBoth({conn,key,sdk,BN,quoteCpmmExactInput,
       amount:units,inputMint,outputMint});
+    const {assertSpotVenueDispatch:bind}=require('../bot/src/spotVenueIntent.ts');
+    const intent={inputMint,outputMint,inputAmountBaseUnits:units.toString(),owner:OWNER};
+    if(selected.decision.chosen==='raydium-direct'){
+      bind('raydium-direct',intent,{kind:'raydium-direct',
+        pool:selected.raydiumPool,poolId:CPMM_POOL,poolType:'CPMM'});
+    } else {
+      bind('jupiter',intent,{kind:'jupiter',order:selected.jupiterOrder});
+    }
+    log('VENUE_DISPATCH_BOUND',{direction,selected:selected.decision.chosen,
+      intentVerified:true,poolOrOrder:'correct-venue'});
     let signature,adapterMs;
     if(selected.decision.chosen==='raydium-direct'){
       const amt=direction==='buy'?Number(units)/1e9:
