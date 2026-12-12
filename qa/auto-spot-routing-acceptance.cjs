@@ -166,7 +166,7 @@ async function quoteBoth({conn,key,sdk,BN,quoteCpmmExactInput,amount,inputMint,o
     quotes.push({venue:'raydium-direct',inputMint,outputMint,
       inputAmountBaseUnits:amount.toString(),
       expectedOutputBaseUnits:direct.value.output,
-      estimatedNativeFeeLamports:'15000',observedAtMs:Date.now()});
+      estimatedNativeFeeLamports:'35000',observedAtMs:Date.now()});
   }
   if(jupiter.status==='fulfilled'){
     const order=jupiter.value;
