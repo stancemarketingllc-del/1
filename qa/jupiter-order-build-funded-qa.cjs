@@ -244,7 +244,7 @@ async function verifyWalletBudget(conn,key){
   event('BUDGET_CHECK',{balanceLamports:balance.toString(),
     inputLamports:INPUT.toString(),maxTotalDebitLamports:MAX_TOTAL_SOL_DEBIT.toString()});
 }
-async function orderLane(conn,key,intent){
+async function orderLane(conn,key,intent,{preflightOnly=false}={}){
   const query=new URLSearchParams({
     inputMint:intent.inputMint,outputMint:intent.outputMint,
     amount:intent.inputAmountBaseUnits,taker:OWNER,
@@ -319,6 +319,17 @@ async function orderLane(conn,key,intent){
   }else if(!Number.isSafeInteger(validHeight)||
     validHeight<await conn.getBlockHeight('confirmed'))
     throw Error('ORDER_LAST_VALID_HEIGHT_EXPIRED');
+  if(preflightOnly){
+    // Public wallet identity only; never creates a signature or POST.
+    // The quote is not a funded proof, but the assembled transaction and
+    // program ownership must pass the exact same checks as funded execution.
+    event('ORDER_BUY_PRE_SIGN_PREFLIGHT',{router:raw.router,
+      intendedInputBaseUnits:intent.inputAmountBaseUnits,
+      selectedProgramIds:programs.filter(p=>expectedPrograms.includes(p)),
+      requiredSignatures:tx.message.header.numRequiredSignatures,
+      signed:false,broadcast:false});
+    return {router:raw.router,validated:true};
+  }
   tx.sign([key]); // partial; RFQ market maker may co-sign at /execute
   const signedOwn=tx.signatures[signerIdx];
   if(!signedOwn||signedOwn.every(b=>b===0))
@@ -380,7 +391,7 @@ function lookupTables(raw){
       }});
   });
 }
-async function buildLane(conn,key,intent){
+async function buildLane(conn,key,intent,{preflightOnly=false}={}){
   const query=new URLSearchParams({
     inputMint:intent.inputMint,outputMint:intent.outputMint,
     amount:intent.inputAmountBaseUnits,taker:OWNER,slippageBps:'100',
@@ -453,6 +464,13 @@ async function buildLane(conn,key,intent){
     Math.ceil((preliminary.value.unitsConsumed||1000000)*1.2)));
   const tx=make(units);
   if(tx.serialize().length>1232)throw Error('BUILD_FINAL_TX_TOO_LARGE');
+  if(preflightOnly){
+    event('BUILD_BUY_PRE_SIGN_PREFLIGHT',{router:'metis',
+      intendedInputBaseUnits:intent.inputAmountBaseUnits,
+      computeUnits:units,serializedBytes:tx.serialize().length,
+      signed:false,broadcast:false});
+    return {router:'metis',validated:true};
+  }
   tx.sign([key]);
   if(tx.message.staticAccountKeys[0].toBase58()!==OWNER||
      tx.message.header.numRequiredSignatures!==1)
@@ -511,8 +529,26 @@ function selfTest(){
     maxInputEachBuyLamports:INPUT.toString(),
     noPrivateKeyLoaded:true,neverSubmitInSelfTest:true});
 }
+async function preflightNoSigner(){
+  if(!process.env.RPC_URL?.startsWith('https://'))
+    throw Error('PREFLIGHT_RPC_MISSING');
+  // Not even a generated private key is loaded in this path.
+  const conn=new Connection(process.env.RPC_URL,{
+    commitment:'confirmed',disableRetryOnRateLimit:true});
+  const publicSigner={publicKey:new PublicKey(OWNER)};
+  const buy=makeIntent('buy',INPUT.toString(),'preflight-buy');
+  const order=await orderLane(conn,publicSigner,buy,{preflightOnly:true});
+  await sleep(process.env.JUPITER_API_KEY?1150:2300);
+  const build=await buildLane(conn,publicSigner,buy,{preflightOnly:true});
+  if(!order.validated||!build.validated)
+    throw Error('PREFLIGHT_MISSING_EXECUTABLE_CANDIDATE');
+  event('ORDER_AND_BUILD_MAINNET_TRANSACTION_ASSEMBLY_PREFLIGHT_PASS',{
+    orderRouter:order.router,buildRouter:build.router,
+    signaturesCreated:0,transactionBroadcasts:0});
+}
 async function main(){
   if(process.argv[2]==='--self-test'){selfTest();return;}
+  if(process.argv[2]==='--preflight'){await preflightNoSigner();return;}
   if(process.argv[2]!=='--funded'||
      process.env.ACCEPTANCE_LANE!=='order-build-4leg')
     throw Error('FUNDED_FOUR_LEG_MODE_REQUIRED');
