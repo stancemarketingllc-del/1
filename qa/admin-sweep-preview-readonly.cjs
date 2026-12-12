@@ -16,7 +16,7 @@ async function run(){
  const unknown=signers.sources.map(x=>x.address).filter(a=>!known.has(a));
  const knownSigners=signers.sources.map(x=>x.address).filter(a=>known.has(a));
  const missing=active.filter(x=>!knownSigners.includes(x) && x!==signers.admin?.address);
- const adminsLegacy=!!signers.admin&&known.has(signers.admin.address);
+ const adminIsQaSession=signers.admin?.address==='J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb';
  let reqId=0;
  const query=async(method,params)=>{
   for(let i=0;i<3;i++){
@@ -54,14 +54,14 @@ async function run(){
   scannedPublicAddresses:live.length,previouslyActiveWallets:active.length,
   adminConfigured:!!walletAdmin,adminWallet:walletAdmin,
   adminSecretNames:signers.adminNames,adminSol:adminLamports===null?null:adminLamports/1e9,
-  adminAppearsInLegacyScope:adminsLegacy,
+  adminIsQaSession,adminAppearsInAuditedScope:!!walletAdmin&&known.has(walletAdmin),
   availableSourceAddresses:available.map(x=>x.address),availableSourceCount:available.length,
   knownSourceBalanceSol:available.reduce((v,x)=>v+x.lamports,0)/1e9,
   missingActiveSourceKeyAddresses:missing,missingActiveSourceKeyCount:missing.length,
   unknownSourceKeyAddresses:unknown,
   historicalWalletSolExcludingFee:totalWalletSol/1e9,
-  readyForAvailableSweep:!!walletAdmin&&!adminsLegacy&&adminLamports>=30_000_000&&available.length>0&&unknown.length===0,
-  readyForCompleteSweep:!!walletAdmin&&!adminsLegacy&&adminLamports>=30_000_000&&available.length>0&&missing.length===0&&unknown.length===0,
+  readyForAvailableSweep:adminIsQaSession&&adminLamports>=30_000_000&&available.length>0&&unknown.length===0,
+  readyForCompleteSweep:adminIsQaSession&&adminLamports>=30_000_000&&available.length>0&&missing.length===0&&unknown.length===0,
   warning:'Incomplete sweeps leave nonzero funds or token rent at addresses without a source signer. All live transfers require a separate owner approval.',
   privateKeysLogged:false,signedTransactions:0,broadcasts:0
  };
