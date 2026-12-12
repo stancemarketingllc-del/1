@@ -1,4 +1,5 @@
-name: Two-Lap Trading and Final Recovery QA
+name: SIMULATED ONLY - Two-Lap Trading and Recovery (NO REAL TRANSACTIONS)
+# NOT A REAL MAINNET TRADING TEST. Do not mistake this workflow for funded acceptance.
 # Explicit user click only. The push paths filter below is intentionally
 # impossible during ordinary edits; it allows branch workflow registration.
 on:
