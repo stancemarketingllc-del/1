@@ -1,36 +1,12 @@
 name: ADMIN RECOVERY - inventory, collect all tokens and sweep SOL to verified admin
-# Manual "RECOVER" sends REAL Solana mainnet transactions. Push is READ-ONLY.
+# MANUAL RUN WORKFLOW sends REAL Solana mainnet recovery transactions to the validated QA admin.
+# Push runs the READ-ONLY preview only. No secret key or new recipient input required.
 on:
   push:
     branches: [main]
     paths:
       - '.github/workflows/admin-wallet-consolidation-recovery.yml'
   workflow_dispatch:
-    inputs:
-      approval:
-        description: 'PREVIEW_ONLY is safe. Recovery options send REAL mainnet token/SOL transactions; partial means wallets without keys remain.'
-        required: true
-        type: choice
-        default: PREVIEW_ONLY
-        options:
-          - PREVIEW_ONLY
-          - RECOVER_AVAILABLE_VERIFIED_WALLETS
-          - RECOVER_ALL_27_VERIFIED_WALLETS
-      confirm_admin_address:
-        description: 'For LIVE recovery ONLY: type the public QA ADMIN address (J2jT394d...VteEmRdb). NEVER paste a private key.'
-        required: true
-        type: string
-        default: NOT_SET
-      max_admin_rent_and_fees_sol:
-        description: 'LIVE only: cap max conservatively estimated admin rent and network-fee outlay'
-        type: choice
-        required: true
-        default: '0.05'
-        options:
-          - '0.05'
-          - '0.15'
-          - '0.30'
-          - '0.50'
 permissions:
   contents: read
 concurrency:
@@ -79,7 +55,7 @@ jobs:
 
   recover-mainnet:
     needs: preview
-    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.approval == 'RECOVER_AVAILABLE_VERIFIED_WALLETS' || inputs.approval == 'RECOVER_ALL_27_VERIFIED_WALLETS') && github.run_attempt == 1 }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.run_attempt == 1 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment:
@@ -88,9 +64,9 @@ jobs:
       CI: 'true'
       DRY_RUN: 'false'
       JITO_ENABLED: 'false'
-      SWEEP_LIVE_APPROVAL: ${{ inputs.approval }}
-      CONFIRM_ADMIN_PUBLIC_ADDRESS: ${{ inputs.confirm_admin_address }}
-      MAX_ADMIN_RENT_AND_FEES_SOL: ${{ inputs.max_admin_rent_and_fees_sol }}
+      SWEEP_LIVE_APPROVAL: RECOVER_AVAILABLE_VERIFIED_WALLETS
+      CONFIRM_ADMIN_PUBLIC_ADDRESS: J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb
+      MAX_ADMIN_RENT_AND_FEES_SOL: '0.05'
       SWEEP_EVIDENCE_DIR: ${{ github.workspace }}/sweep-evidence
       TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
     steps:
@@ -130,10 +106,7 @@ jobs:
           test "$DRY_RUN" = false
           test "$JITO_ENABLED" = false
           node --check qa/admin-sweep-production-live.cjs
-          if [ "$CONFIRM_ADMIN_PUBLIC_ADDRESS" = NOT_SET ]; then
-            echo "::error::Full verified ADMIN public address must be typed to approve live recovery."
-            exit 2
-          fi
+          test "$CONFIRM_ADMIN_PUBLIC_ADDRESS" = 'J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb'
           (cd bot/src && npm ci --ignore-scripts --no-audit --no-fund)
           (cd bot/src && ./node_modules/.bin/tsc --noEmit)
       - name: REAL MAINNET - transfer owned tokens, close accounts and sweep SOL to signer-verified admin
