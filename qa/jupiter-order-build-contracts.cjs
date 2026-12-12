@@ -13,10 +13,16 @@ const USDC='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const MAX_FEE=100000n;
 const BUY_INPUT=1000000n;
 const LEGS=Object.freeze([
-  {name:'order-buy',channel:'order',direction:'buy'},
-  {name:'build-buy',channel:'build',direction:'buy'},
-  {name:'build-sell',channel:'build',direction:'sell',source:'build-buy'},
-  {name:'order-sell',channel:'order',direction:'sell',source:'order-buy'},
+  // Scenario A: each method buys and independently closes its own purchase.
+  {name:'order-buy-a',channel:'order',direction:'buy'},
+  {name:'build-buy-a',channel:'build',direction:'buy'},
+  {name:'build-sell-a',channel:'build',direction:'sell',source:'build-buy-a'},
+  {name:'order-sell-a',channel:'order',direction:'sell',source:'order-buy-a'},
+  // Scenario B: purchases are closed on the OPPOSITE execution method.
+  {name:'order-buy-cross',channel:'order',direction:'buy'},
+  {name:'build-sell-cross',channel:'build',direction:'sell',source:'order-buy-cross'},
+  {name:'build-buy-cross',channel:'build',direction:'buy'},
+  {name:'order-sell-cross',channel:'order',direction:'sell',source:'build-buy-cross'},
 ]);
 function checkUnits(value,label,zero=false){
   if(typeof value!=='string'||!(zero?/^(0|[1-9][0-9]*)$/:/^[1-9][0-9]*$/).test(value))
@@ -116,13 +122,23 @@ function addVerifiedReceipt(state,receipt){
     acquired,sold};
 }
 function outcome(state){
-  return {complete:state.step===4,finalizedTransactions:state.receipts.length,
+  const complete=state.step===LEGS.length &&
+    state.receipts.length===LEGS.length &&
+    state.uniqueSignatures.length===LEGS.length;
+  const pairs=LEGS.filter(x=>x.direction==='sell');
+  const closedOwnedTestPositions=complete&&pairs.every(x=>
+    state.acquired[x.source]===state.sold[x.name] &&
+    /^[1-9][0-9]*$/.test(state.acquired[x.source]));
+  return {complete,expectedTransactions:LEGS.length,
+    finalizedTransactions:state.receipts.length,
     distinctOrderRouters:[...new Set(state.receipts
       .filter(r=>r.channel==='order').map(r=>r.router))],
     buildFinalized:state.receipts.filter(r=>r.channel==='build').length,
-    closedOwnedTestPositions:state.step===4&&
-      state.acquired['build-buy']===state.sold['build-sell']&&
-      state.acquired['order-buy']===state.sold['order-sell']};
+    orderFinalized:state.receipts.filter(r=>r.channel==='order').length,
+    closedOwnedTestPositions,scenarios:{
+      sameMethodBuysAndSells:complete&&state.receipts.slice(0,4).length===4,
+      crossMethodExits:complete&&state.receipts.slice(4,8).length===4,
+    }};
 }
 module.exports={SOL,USDC,BUY_INPUT,ROUTERS,LEGS,assertPairQuote,
   validateOrder,validateBuild,newLedger,nextIntent,addVerifiedReceipt,outcome};
