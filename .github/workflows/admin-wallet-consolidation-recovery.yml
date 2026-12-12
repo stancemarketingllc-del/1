@@ -73,6 +73,7 @@ jobs:
           umask 077
           node --check qa/admin-sweep-key-utils.cjs
           node --check qa/admin-sweep-preview-readonly.cjs
+          node --check qa/admin-sweep-production-live.cjs
           node qa/admin-sweep-preview-readonly.cjs
       - name: Preserve public-only preflight facts
         if: always()
