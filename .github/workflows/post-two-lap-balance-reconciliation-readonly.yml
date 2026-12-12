@@ -1,0 +1,65 @@
+name: Post-laps audit - admin funds and zeroed children (read only)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/post-two-lap-balance-reconciliation-readonly.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+    steps:
+      - name: Confirm both child wallets empty and admin SOL returned - no signatures or transfers
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'JS'
+          const address=[
+            ['admin','J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb'],
+            ['lap1','BeogJfhNcVnafnKGmxrXrSft3amAK843jpr2bCiq4ZRa'],
+            ['lap2','EidHqTNLK7NBEVg4ew4gSFQHzqh32DuKby2TieBbXSN9']];
+          const rpcUrl=process.env.RPC_URL;
+          if(!/^https:\/\//.test(rpcUrl||''))throw Error('RPC_MISSING');
+          let id=0;
+          async function rpc(method,params){
+            const r=await fetch(rpcUrl,{method:'POST',headers:{'Content-Type':'application/json'},
+              body:JSON.stringify({jsonrpc:'2.0',id:++id,method,params}),signal:AbortSignal.timeout(30000)});
+            if(!r.ok)throw Error('RPC_HTTP_'+r.status);
+            const j=await r.json();if(j.error)throw Error('RPC_ERROR_'+method);
+            return j.result;
+          }
+          (async()=>{
+            if(await rpc('getGenesisHash',[])!=='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d')throw Error('WRONG_NETWORK');
+            const checked=[];
+            for(const [name,pub] of address){
+              const bal=await rpc('getBalance',[pub,{commitment:'finalized'}]);
+              const accounts=[];
+              for(const programId of [
+                'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
+                'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'
+              ]){
+                const t=await rpc('getTokenAccountsByOwner',[pub,{programId},{commitment:'finalized',encoding:'jsonParsed'}]);
+                accounts.push(...(t.value||[]).map(x=>({
+                  publicKey:x.pubkey,amount:x.account?.data?.parsed?.info?.tokenAmount?.amount||'unknown',
+                  mint:x.account?.data?.parsed?.info?.mint||'unknown'
+                })));
+              }
+              checked.push({role:name,wallet:pub,lamports:bal.value,sol:bal.value/1e9,
+                tokenAccountCount:accounts.length,tokenAccounts:accounts});
+            }
+            const admin=checked.find(x=>x.role==='admin');
+            const children=checked.filter(x=>x.role!=='admin');
+            const pass=children.every(x=>x.lamports===0&&x.tokenAccountCount===0);
+            console.log('POST_TWO_LAP_FINALIZED_CUSTODY_AUDIT '+JSON.stringify({
+              at:new Date().toISOString(),network:'mainnet-beta',preLapAdminLamports:30249764,
+              allChildWalletsEmpty:pass,startingAdminSol:0.030249764,
+              finalAdminSol:admin.sol,netAdminSolChange:admin.sol-0.030249764,
+              wallets:checked,readOnly:true,noKeysNoSends:true}));
+            if(!pass)throw Error('CHILD_WALLET_CUSTODY_RESIDUAL_FOUND');
+          })().catch(e=>{console.error('POST_LAP_AUDIT_FAILED '+e.message);process.exitCode=1});
+          JS
