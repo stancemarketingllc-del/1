@@ -1,6 +1,6 @@
-# Jupiter Order + Build — funded acceptance gate (not yet approved)
+# Jupiter Order + Build — four-leg funded mainnet acceptance
 
-Status: **NOT READY FOR FUNDED EXECUTION**. The GitHub Actions funded job is deliberately disabled until the harness is fully implemented, reviewed, and independently verified. No proof may be claimed on the strength of a quote, simulation, or provider HTTP response.
+Status: **Ready for explicit owner-triggered funded acceptance**. The four-leg executor is implemented and GitHub's live API construction test succeeded; its 20/20 contract regressions pass. The workflow now requires `workflow_dispatch` from main and manual entry of `I_AUTHORIZE_FOUR_FUNDED_SPOT_SWAPS`. No funded evidence exists until four distinct finalized receipts and exact token reconciliation are reported. A quote, simulation, or provider HTTP success alone does not count.
 
 ## Scope
 
@@ -32,10 +32,10 @@ The `/build` API is **Metis-only**. Build instructions are submitted through the
 5. Independent chain reconciliation for each signature, mint ownership, token deltas, net native SOL and fees.
 6. Per-run balance reconciliation: total tokens sold must match acquired tokens, no leftover unaccounted position or unresolved signature.
 7. Live proof includes four unique signatures, finalization slots, selected router, input/output base units, network fees, net wallet change and explorer URLs.
-8. CI gate must pass before the funded job is re-enabled. Any failure = not accepted.
+8. Owner must manually trigger the protected funded action once, entering the exact approval phrase. The 20/20 contract tests and live unsigned order/build preflight run again before the signer secret is loaded. Any failure = not accepted.
 
 ## Existing evidence
 
 Earlier funded tests independently proved Raydium and Jupiter Metis execution through the QA harness. They do not prove Jupiter Build, JupiterZ, DFlow, OKX, mixed Order/Build session custody or the original production bot's entire workflow.
 
-The previous one-order funded action was not sufficient and is disabled. Do not run it.
+The previous one-order funded action was not sufficient and was replaced with the four-leg manual workflow. No trade is scheduled or triggered by a code push. The acceptance run cannot be claimed complete until the four funded receipts are verified.
