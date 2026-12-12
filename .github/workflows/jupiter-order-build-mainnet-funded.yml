@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   funded-spot-proof:
-    if: ${{ false }} # DISABLED: multi-leg harness incomplete; no funded trades permitted
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && inputs.live_approval == 'I_AUTHORIZE_FOUR_FUNDED_SPOT_SWAPS' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     environment:
