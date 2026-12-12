@@ -69,7 +69,7 @@ jobs:
           set +x
           umask 077
           test -n "${RPC_URL:-}" || { echo 'CONFIG_MISSING_RPC_URL'; exit 2; }
-          test -n "${JUPITER_API_KEY:-}" || { echo 'CONFIG_MISSING_JUPITER_API_KEY'; exit 2; }
+          if [[ -z "${JUPITER_API_KEY:-}" ]]; then echo 'JUPITER_KEYLESS_FALLBACK_ACTIVE'; fi
           test -n "${QA_WALLET_BACKUP_JSON:-}" || { echo 'CONFIG_MISSING_QA_WALLET_BACKUP_JSON'; exit 2; }
           echo "::add-mask::$RPC_URL"
           echo "::add-mask::$JUPITER_API_KEY"
