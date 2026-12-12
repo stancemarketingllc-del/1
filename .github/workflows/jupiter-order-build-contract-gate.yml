@@ -1,4 +1,4 @@
-name: Jupiter Order and Build four-leg contract gate - no broadcast
+name: Jupiter Order and Build eight-leg contract gate - no broadcast
 on:
   push:
     branches: [main]
@@ -20,26 +20,26 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Validate both Jupiter contracts and four finalized transaction invariants
+      - name: Validate Jupiter Order and Build eight-leg transaction receipt invariants
         run: |
           set -euo pipefail
           node --check qa/jupiter-order-build-contracts.cjs
           node --check qa/jupiter-order-build-contracts.test.cjs
           node --test qa/jupiter-order-build-contracts.test.cjs
-          echo 'ORDER_AND_BUILD_FOUR_LEG_CONTRACT_GATES_PASSED_NO_BROADCAST'
-      - name: Verify funded test requires explicit manual approval and one-attempt gate
+          echo 'ORDER_AND_BUILD_EIGHT_LEG_CONTRACT_GATES_PASSED_NO_BROADCAST'
+      - name: Verify obsolete four-leg funded job is disabled while eight-leg funding is unavailable
         shell: bash
         run: |
           set -euo pipefail
           node <<'JS'
           const fs=require('node:fs');
           const yml=fs.readFileSync('.github/workflows/jupiter-order-build-mainnet-funded.yml','utf8');
-          if(!yml.includes("inputs.live_approval == 'I_AUTHORIZE_FOUR_FUNDED_SPOT_SWAPS'"))
-            throw Error('MANUAL_FUNDED_APPROVAL_GUARD_MISSING');
+          if(!yml.includes('if: '+'\u0024{{ false }}'))
+            throw Error('OBSOLETE_FUNDED_JOB_MUST_REMAIN_DISABLED');
           if(!yml.includes('github.run_attempt == 1'))
             throw Error('FUNDED_REPLAY_PREVENTION_GUARD_MISSING');
           if(!yml.includes('ACCEPTANCE_LANE: order-build-4leg'))
-            throw Error('FOUR_LEG_EXECUTION_NOT_SELECTED');
+            throw Error('OBSOLETE_FOUR_LEG_WORKFLOW_NOT_IDENTIFIED');
           if(!yml.includes('qa/jupiter-order-build-funded-qa.cjs --preflight'))
             throw Error('PRE_SIGN_PREFLIGHT_MISSING');
           if(!yml.includes('QA_WALLET_BACKUP_JSON:'))
@@ -48,5 +48,5 @@ jobs:
             throw Error('WORKFLOW_NOT_USER_TRIGGERED');
           if(yml.includes('on:\\n  push:'))
             throw Error('FUNDED_TEST_MUST_NEVER_RUN_ON_PUSH');
-          console.log('FOUR_LEG_FUNDED_ACTION_EXPLICIT_APPROVAL_GATE_VERIFIED');
+          console.log('OBSOLETE_FUNDED_WORKFLOW_DISABLED_EIGHT_LEG_ACCOUNTING_VERIFIED');
           JS
