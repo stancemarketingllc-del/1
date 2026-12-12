@@ -1,5 +1,5 @@
-name: ADMIN RECOVERY - inventory, collect all tokens and sweep SOL to verified admin
-# MANUAL RUN WORKFLOW sends REAL Solana mainnet recovery transactions to the validated QA admin.
+name: PAUSED legacy wallet sweep - read-only scope preview only
+# PAUSED: prior workflow targeted 2024 sweep-funder instead of December QA-created child wallets.
 # Push runs the READ-ONLY preview only. No secret key or new recipient input required.
 on:
   push:
@@ -57,7 +57,7 @@ jobs:
 
   recover-mainnet:
     needs: preview
-    if: ${{ github.event_name == 'workflow_dispatch' && github.run_attempt == 1 }}
+    if: ${{ false }} # PAUSED: legacy 2024 SWEEP_FUNDER scope is not December test-child recovery
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment:
