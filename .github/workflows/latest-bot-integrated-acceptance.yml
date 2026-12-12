@@ -12,10 +12,16 @@
 # Second acceptance pass includes stable launch recovery IDs and shared PumpPortal mint builder.
 name: Latest bot branch — integrated no-broadcast acceptance
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/latest-bot-integrated-acceptance.yml']
   workflow_dispatch:
+    inputs:
+      qa_mode:
+        description: 'Choose the no-spend QA scenario'
+        required: true
+        default: two-lap-recovery
+        type: choice
+        options:
+          - two-lap-recovery
+          - integrated-acceptance
 permissions:
   contents: read
 concurrency:
@@ -23,6 +29,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   current-source-and-unit:
+    if: ${{ inputs.qa_mode == 'integrated-acceptance' }}
     # The first checkout resolves exactly one source revision. All later jobs
     # must test this immutable commit, never re-checkout moving branch HEAD.
     outputs:
@@ -144,3 +151,107 @@ jobs:
             tests/e2e/dashboard-launch-dryrun-safe.spec.ts \
             tests/e2e/create-token-mint-funding-safe.spec.ts \
             --project=chromium --workers=1 --reporter=line
+
+  two-lap-no-sol:
+    if: ${{ inputs.qa_mode == 'two-lap-recovery' }}
+    name: Two trading laps and wallet recovery, simulated only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      PINATA_JWT: ''
+      QA_MAX_LAPS: '2'
+      E2E_STRATEGY: INCREASE_HOLDERS
+      N_WALLETS: '4'
+      SIM_INITIAL_SOL: '0.25'
+      TRADE_DURATION_HOLDER_MS: '10000'
+      BUY_DURATION_MS: '2500'
+      HOLDER_SELL_DURATION_MS: '1600'
+      SELL_DURATION_MS: '1600'
+      LOOP_INTERVAL_MS: '350'
+      RPC_URL: https://api.mainnet-beta.solana.com
+      SESSION_DIR: /tmp/stance-two-lap-sessions
+      RECOVERY_DIR: /tmp/stance-two-lap-recovery
+      TRADE_JOURNAL_DIR: /tmp/stance-two-lap-trade-journal
+      CUSTODY_JOURNAL_DIR: /tmp/stance-two-lap-custody-journal
+      SESSION_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000001'
+      EXPECTED_BOT_SHA: 6e5ae057904472d8f4eced34c64ca4f298cef395
+      NEXT_TELEMETRY_DISABLED: '1'
+
+    steps:
+      - name: Checkout Stance QA checker
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Checkout the previously accepted bot source
+        uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 6e5ae057904472d8f4eced34c64ca4f298cef395
+          path: bot
+          persist-credentials: false
+
+      - name: Verify frozen SHA, dry run and no funded credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C bot rev-parse HEAD)" = "$EXPECTED_BOT_SHA"
+          test "$DRY_RUN" = true
+          test "$JITO_ENABLED" = false
+          test "$QA_MAX_LAPS" = 2
+          test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
+          test -z "${QA_WALLET_BACKUP_JSON:-}"
+          test -z "${PINATA_JWT:-}"
+          mkdir -p "$SESSION_DIR" "$RECOVERY_DIR" "$TRADE_JOURNAL_DIR" "$CUSTODY_JOURNAL_DIR"
+          echo "Frozen bot revision: $EXPECTED_BOT_SHA"
+          echo "No funded accounts, real trades, or deployments."
+
+      - name: Use Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install locked bot dependencies without scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd bot && npm ci --ignore-scripts --no-audit --no-fund)
+          (cd bot/src && npm ci --ignore-scripts --no-audit --no-fund)
+
+      - name: Hard-kill recovery, Jito receipts and custody rotation checks
+        shell: bash
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --silent --runTestsByPath \
+            tests/unit/process-lifecycle-crash.test.ts \
+            tests/unit/persistent-wallet-restart.test.ts \
+            tests/unit/multi-generation-custody.test.ts \
+            tests/unit/rotation-funding-lifecycle.test.ts \
+            tests/unit/shutdown-lifecycle.test.ts \
+            tests/unit/jito-bundle.test.ts
+
+      - name: Actual dynamicTrade engine, two short no-spend rounds
+        shell: bash
+        working-directory: bot/src
+        run: |
+          set -euo pipefail
+          node -r ts-node/register/transpile-only test-e2e.ts 2>&1 | tee "$RUNNER_TEMP/two-lap-engine.log"
+
+      - name: Independently reload saved keys and verify final recovery
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TS_NODE_PROJECT="$GITHUB_WORKSPACE/bot/src/tsconfig.json"
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only qa/two-lap-recovery-check.cjs
+
+      - name: Attach key-free acceptance summary
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: two-lap-no-sol-recovery-summary
+          path: ${{ runner.temp }}/two-lap-summary.json
+          if-no-files-found: error
+          retention-days: 7
