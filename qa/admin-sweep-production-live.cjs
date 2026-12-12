@@ -58,7 +58,7 @@ async function main(){
  if(secrets.sources.some(x=>x.address===adminAddress))
   throw Error('SOURCE_MUST_NOT_EQUAL_ADMIN');
  const provided=new Set(secrets.sources.map(x=>x.address));
- const missing=known.requiredActivePublicKeys.filter(x=>!provided.has(x));
+ const missing=known.requiredActivePublicKeys.filter(x=>x!==adminAddress&&!provided.has(x));
  if(mode==='RECOVER_ALL_27_VERIFIED_WALLETS'&&missing.length)
   throw Error('ALL_MODE_REQUIRES_ALL_27_KEYS;MISSING_PUBLIC_ADDRESSES='+missing.join(','));
  sourceAddresses=secrets.sources.map(x=>x.address).sort();
