@@ -1,0 +1,279 @@
+name: Read-only inventory of 2024 and 2026 bot wallet balances
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/wallet-consolidation-inventory-readonly.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  scan-public-addresses:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+    steps:
+      - name: Query confirmed onchain SOL and SPL token balances; never sign or transfer
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'JS'
+          'use strict';
+          const fs=require('node:fs');
+          const addresses=[
+            {
+              "address": "38V8K2NjAHyWZqMYw98uETd58q2AzANHgiA7VUoh8VDB",
+              "group": "2024_archived_session",
+              "source": "2024 key snapshot from original bot history"
+            },
+            {
+              "address": "3GTGuLuYLdKApqdSDFMKm5xJqbXFzHEZsjBtYf1avXQQ",
+              "group": "2024_archived_session",
+              "source": "2024 key snapshot from original bot history"
+            },
+            {
+              "address": "4oWfiXcoza1C9QUreVnd7XhodyAPLWsNC4GikE4hCZDi",
+              "group": "2024_archived_session",
+              "source": "2024 key snapshot from original bot history"
+            },
+            {
+              "address": "52vEbAg5rLs2sw4Krr7NqJvfjMWp1Fqov4D3ukrZPkUK",
+              "group": "2024_archived_session",
+              "source": "2024 key snapshot from original bot history"
+            },
+            {
+              "address": "65oRkSrng4CDDEUDyWakzT7MnSXmnyjKAoEzH4Lysach",
+              "group": "2024_archived_session",
+              "source": "2024 key snapshot from original bot history"
+            },
+            {
+              "address": "6cvEQcm1TQeVKtMEiBsGya1zYMFffTjsCwT7zEaL7vez",
+              "group": "2024_archived_session",
+              "source": "2024 key snapshot from original bot history"
+            },
+            {
+              "address": "6g2j3gA4egBzsKHMnVEKfkmJmuiGTqa5vahMQq6r486Q",
+              "group": "2024_archived_session",
+              "source": "2024 key snapshot from original bot history"
+            },
+            {
+              "address": "AWW1GeCdAB29oZ6atpf8DLdeAcSFcMMmHLxJN1qiwMrQ",
+              "group": "2024_archived_session",
+              "source": "2024 key snapshot from original bot history"
+            },
+            {
+              "address": "B8ketPn6qi2w1mfiCE9u9sz4SdKBusSWL1HR9XazUpL4",
+              "group": "2024_archived_session",
+              "source": "2024 key snapshot from original bot history"
+            },
+            {
+              "address": "CHpDwPLnwdCP4qy1BgyBuo1T2kmrPByaz7NYYFvHVoJN",
+              "group": "2024_archived_session",
+              "source": "2024 key snapshot from original bot history"
+            },
+            {
+              "address": "CwT84RyuYZQKwzL2J8V16z4Rx7Btd1SdBQo4DXXgPPhz",
+              "group": "2024_archived_session",
+              "source": "2024 key snapshot from original bot history"
+            },
+            {
+              "address": "DCQPDRU5Bn4wAqbthR1dXv86YweNL9GMiNSidn3aGF8r",
+              "group": "2024_archived_session",
+              "source": "2024 key snapshot from original bot history"
+            },
+            {
+              "address": "E49AooxPoxAxeedbbQpgcXE4D5dc2rnHAX8jqdc8kTL",
+              "group": "2024_archived_session",
+              "source": "2024 key snapshot from original bot history"
+            },
+            {
+              "address": "EAJ8mmeaoHRX97db5GZ9d7rMLQgKC58kzbuzhmtxmXmB",
+              "group": "2024_archived_session",
+              "source": "2024 key snapshot from original bot history"
+            },
+            {
+              "address": "EjVmasjzxwR2WqNVKnaMwf34FMvkBzUaipLBhtzMxdKS",
+              "group": "2024_archived_session",
+              "source": "2024 key snapshot from original bot history"
+            },
+            {
+              "address": "ER4hFQZDnyrQVDuK5jY68yHknRJ9p5G5PKetjw4hkU7M",
+              "group": "2024_archived_session",
+              "source": "2024 key snapshot from original bot history"
+            },
+            {
+              "address": "GCR9vfZJyFKdxr5yPN6kFsKoZXetuqp9n6P9x4sy5Hme",
+              "group": "2024_archived_session",
+              "source": "2024 key snapshot from original bot history"
+            },
+            {
+              "address": "J5DQKPBtJcgEhVWWMDzGVhEeqyVy1KBoreYStqb8P6Tc",
+              "group": "2024_archived_session",
+              "source": "2024 key snapshot from original bot history"
+            },
+            {
+              "address": "5GfMasmbqYeXaLnNRGGzg9d1mEz1GnaioPQ7geG7jLFL",
+              "group": "2024_original_admin_trading",
+              "source": "2024 key snapshot from original bot history"
+            },
+            {
+              "address": "BWd1E5SAJZNkS2H6uxFoTuuoTXmSBiZ2MFEJqbE8G6y3",
+              "group": "2024_original_admin_trading",
+              "source": "2024 key snapshot from original bot history"
+            },
+            {
+              "address": "F4CTcLAuF47fHPsCfP7xN5yxUZae5k8tKGfQeGgjksnd",
+              "group": "2024_original_admin_trading",
+              "source": "2024 key snapshot from original bot history"
+            },
+            {
+              "address": "F96rZ7iAinWKhqw4D7vJeT6UujrK7aLed47r6we88iWY",
+              "group": "2024_original_admin_trading",
+              "source": "2024 key snapshot from original bot history"
+            },
+            {
+              "address": "G5CAX63hL5m7GRDfGKodQNwhcnfFybDhedSVwCf89HJD",
+              "group": "2024_original_admin_trading",
+              "source": "2024 key snapshot from original bot history"
+            },
+            {
+              "address": "Hj3gHxqq6Cq7eongLXEUpgRB5ekvG9rvbHi5wmzCB7VY",
+              "group": "2024_original_admin_trading",
+              "source": "2024 key snapshot from original bot history"
+            },
+            {
+              "address": "JD5Pi3QcVXZhn2TpC6cciRLhbXYQ5scvvyiZTAGjGvXx",
+              "group": "2024_original_admin_trading",
+              "source": "2024 key snapshot from original bot history"
+            },
+            {
+              "address": "SHedYLqL4UwXky8AhRzWPFaCrheLEnPoyt2X1wnohhW",
+              "group": "2024_original_admin_trading",
+              "source": "2024 key snapshot from original bot history"
+            },
+            {
+              "address": "J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb",
+              "group": "2026_qa_owner",
+              "source": "Solana mainnet QA and recovery records"
+            },
+            {
+              "address": "595EPQo2rSaz4YdCTz9tV1L3dhqjjT8sBXXRtJEiukjw",
+              "group": "2026_recovered_child",
+              "source": "Solana mainnet QA and recovery records"
+            },
+            {
+              "address": "GFZpYiDYQEoBZkMGaVDuk2CkoYFZoExNm5GmpvzRfvtz",
+              "group": "2026_recovered_jito_child",
+              "source": "Solana mainnet QA and recovery records"
+            },
+            {
+              "address": "BeogJfhNcVnafnKGmxrXrSft3amAK843jpr2bCiq4ZRa",
+              "group": "2026_failed_preflight_child",
+              "source": "Solana mainnet QA and recovery records"
+            },
+            {
+              "address": "5p5xq2ziGg5LvXowe22WMSL8FC5LsB24xhexGdFqtR7t",
+              "group": "2026_external_sign_receiver",
+              "source": "Solana mainnet QA and recovery records"
+            },
+            {
+              "address": "5DCwyVYGmYCjh1TdBYSKMY7Fp7QHcWkg2UGrRq9Y54ve",
+              "group": "2026_custody_probe_child",
+              "source": "Solana mainnet QA and recovery records"
+            },
+            {
+              "address": "5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s",
+              "group": "exclude_platform_fee_wallet",
+              "source": "Solana mainnet QA and recovery records"
+            }
+          ];
+          const url=process.env.RPC_URL;
+          if(!/^https:\/\//.test(url||''))throw Error('CONFIGURED_HTTPS_RPC_MISSING');
+          let nextId=0;
+          const sleep=ms=>new Promise(ok=>setTimeout(ok,ms));
+          async function rpc(method,params,retries=3){
+            for(let attempt=0;attempt<=retries;attempt++){
+              try{
+                const resp=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},
+                  body:JSON.stringify({jsonrpc:'2.0',id:++nextId,method,params}),
+                  signal:AbortSignal.timeout(25000)});
+                if(resp.status===429)throw Error('429_RPC_RATE_LIMIT');
+                if(!resp.ok)throw Error('HTTP_'+resp.status);
+                const json=await resp.json();
+                if(json.error)throw Error(JSON.stringify(json.error).slice(0,220));
+                return json.result;
+              }catch(e){
+                if(attempt>=retries)throw Error(method+'_unavailable_'+String(e.message).slice(0,150));
+                await sleep(1000*(attempt+1));
+              }
+            }
+          }
+          const tokenPrograms=[
+            ['SPL','TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'],
+            ['Token2022','TokenzQdBNbLqP5VEhdkAS6EPF64QDJZ95riXkDN1Gq']
+          ];
+          async function main(){
+            const genesis=await rpc('getGenesisHash',[]);
+            if(genesis!=='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d')throw Error('NOT_SOLANA_MAINNET');
+            const all=addresses.map(x=>x.address);
+            const accountResult=await rpc('getMultipleAccounts',[all,{commitment:'finalized',encoding:'base64'}]);
+            if(!accountResult||accountResult.value.length!==all.length)throw Error('INCOMPLETE_SOL_BALANCE_RESPONSE');
+            const balances=addresses.map((x,i)=>({
+              ...x,solLamports:accountResult.value[i]?.lamports||0,
+              sol:(accountResult.value[i]?.lamports||0)/1e9,
+              finalizedSlot:accountResult.context.slot,tokens:[],tokenProgramChecks:[],tokenQueryErrors:[]
+            }));
+            console.log('BOT_PUBLIC_WALLET_SOL_BALANCES '+JSON.stringify(balances.map(x=>({
+              address:x.address,group:x.group,sol:x.sol
+            }))));
+            for(const row of balances){
+              for(const [name,program] of tokenPrograms){
+                try{
+                  const ans=await rpc('getTokenAccountsByOwner',[
+                    row.address,{programId:program},
+                    {encoding:'jsonParsed',commitment:'finalized'}
+                  ],1);
+                  row.tokenProgramChecks.push(name);
+                  for(const entry of ans.value||[]){
+                    const details=entry.account?.data?.parsed?.info;
+                    const qty=details?.tokenAmount;
+                    row.tokens.push({
+                      kind:name,tokenAccount:entry.pubkey,mint:details?.mint||'unknown',
+                      rawAmount:qty?.amount||'unknown',decimals:qty?.decimals,
+                      uiAmount:qty?.uiAmountString
+                    });
+                  }
+                }catch(e){row.tokenQueryErrors.push(name+':'+String(e.message).slice(0,160));}
+                await sleep(170);
+              }
+            }
+            const solTotal=balances.filter(x=>x.group!=='exclude_platform_fee_wallet')
+              .reduce((sum,x)=>sum+x.solLamports,0);
+            const result={
+              checkedAt:new Date().toISOString(),network:'mainnet-beta',finalizedSlot:accountResult.context.slot,
+              addressesChecked:balances.length,
+              solLamportsInPossiblyControlledAddresses:solTotal,
+              solInPossiblyControlledAddresses:solTotal/1e9,
+              positiveSol:balances.filter(x=>x.solLamports>0&&x.group!=='exclude_platform_fee_wallet').length,
+              tokenAccountsFound:balances.reduce((v,x)=>v+x.tokens.length,0),
+              tokenQueriesIncomplete:balances.filter(x=>x.tokenQueryErrors.length).length,
+              candidateMainWalletOverHalfSol:balances.filter(x=>x.sol>0.5&&x.group!=='exclude_platform_fee_wallet').map(x=>x.address),
+              wallets:balances,
+              warning:'Onchain balances alone do not prove secret-key ownership; never consolidate external fee wallets.',
+              safety:{privateKeyRead:false,signedTransactions:0,broadcasts:0,solSpent:0}
+            };
+            console.log('MAINNET_BOT_WALLET_INVENTORY_RESULT '+JSON.stringify(result));
+            fs.writeFileSync('/tmp/stance-wallet-inventory-public.json',JSON.stringify(result,null,2)+'\n');
+          }
+          main().catch(e=>{console.error('READ_ONLY_BALANCE_CHECK_FAILED '+String(e.message));process.exitCode=1});
+          JS
+      - name: Upload key-free wallet inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bot-public-wallets-inventory
+          path: /tmp/stance-wallet-inventory-public.json
+          if-no-files-found: warn
+          retention-days: 7
