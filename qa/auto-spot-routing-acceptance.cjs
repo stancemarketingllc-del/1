@@ -268,7 +268,7 @@ async function liveTrade(){
      process.env.DRY_RUN!=='false')
     throw Error('ONE_TIME_WORKFLOW_DISPATCH_APPROVAL_REQUIRED');
   if(!process.env.RPC_URL?.startsWith('https://'))throw Error('PRIVATE_MAINNET_RPC_REQUIRED');
-  if(!process.env.JUPITER_API_KEY)throw Error('JUPITER_API_KEY_REQUIRED');
+  if(!process.env.JUPITER_API_KEY) log('JUPITER_KEYLESS_ACCESS',{generalApiLimitRps:0.5});
   const {Connection,PublicKey}=requireBot('@solana/web3.js');
   const {Raydium}=requireBot('@raydium-io/raydium-sdk-v2');
   const BN=requireBot('bn.js');
