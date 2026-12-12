@@ -24,6 +24,10 @@ jobs:
       NEXT_TELEMETRY_DISABLED: '1'
       NODE_OPTIONS: '--max-old-space-size=4096'
     steps:
+      - name: Checkout Stance Marketing QA harness
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Checkout actual December bot development branch - never Render main
         uses: actions/checkout@v4
         with:
@@ -50,6 +54,25 @@ jobs:
       - name: Run actual registered unit regression suites, no network broadcast
         working-directory: bot
         run: ./node_modules/.bin/jest --config jest.config.js --runInBand --silent
+      - name: Verify real bot automatic Raydium/Jupiter selector decisions with millisecond timing - NO BROADCAST
+        shell: bash
+        env:
+          TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
+        run: |
+          set -euo pipefail
+          node --check qa/auto-spot-routing-acceptance.cjs
+          export QA_PUBLIC_REPORT_PATH="$GITHUB_WORKSPACE/reports/auto-spot-selector-gate.json"
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only \
+            qa/auto-spot-routing-acceptance.cjs --self-test
+          echo 'ACTUAL_BOT_AUTO_ROUTE_DIRECT_AND_JUPITER_DECISIONS_PASS_NO_SEND'
+      - name: Attach automatic route timing and decisions
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: actual-bot-auto-routing-decision-gate
+          path: reports/auto-spot-selector-gate.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Production build the actual Next.js application, without changing Render
         working-directory: bot
         shell: bash
