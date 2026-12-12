@@ -457,8 +457,9 @@ async function quoteMatrix(){
  * Alternate independent buy and sell INTENTS, not offsetting on-chain trades.
  * No signer, token transfer, transaction submission, or wallet modification.
  */
-async function runTwentySecondRouteSession(){
-  if(!process.env.RPC_URL?.startsWith('https://'))throw Error('RPC_URL_REQUIRED_20S');
+async function runTimedRouteSession(durationMs){
+  if(durationMs!==20000 && durationMs!==120000)throw Error('INVALID_ROUTE_SESSION_DURATION');
+  if(!process.env.RPC_URL?.startsWith('https://'))throw Error('RPC_URL_REQUIRED_ROUTING_SESSION');
   const {Connection,Keypair,PublicKey}=requireBot('@solana/web3.js');
   const {Raydium}=requireBot('@raydium-io/raydium-sdk-v2');
   const BN=requireBot('bn.js');
@@ -471,7 +472,7 @@ async function runTwentySecondRouteSession(){
   const sdk=await Raydium.load({owner:readOnlyIdentity,connection:conn,
     cluster:'mainnet',disableFeatureCheck:true,disableLoadToken:true,
     blockhashCommitment:'confirmed'});
-  const started=tick(),deadline=started+20000;
+  const started=tick(),deadline=started+durationMs;
   const observations=[],errors=[];
   let previous=null,switched=0;
   const buyAmounts=[750000n,1000000n,1500000n];
@@ -487,7 +488,7 @@ async function runTwentySecondRouteSession(){
     const buy=ordinal%2===0;
     const units=buy?buyAmounts[Math.floor(ordinal/2)%3]:
       sellAmounts[Math.floor(ordinal/2)%3];
-    if(units<=0n)throw Error('TWENTY_SECOND_UNQUOTABLE_SELL_AMOUNT');
+    if(units<=0n)throw Error('TIMED_SESSION_UNQUOTABLE_SELL_AMOUNT');
     const inputMint=buy?SOL:RAY,outputMint=buy?RAY:SOL;
     const direction=buy?'buy':'sell';
     const began=tick();
@@ -512,11 +513,11 @@ async function runTwentySecondRouteSession(){
         jupiterOrderReviewed:Boolean(selected.jupiterOrder),
         quoteAndDecisionMs:selected.routeMs,cycleMs:elapsed(began),
         adapterBound:true};
-      observations.push(event);log('TWENTY_SECOND_ROUTE_DECISION',event);
+      observations.push(event);log('TIMED_ROUTE_DECISION',event);
     }catch(e){
       const entry={attempt:ordinal+1,direction,atMs:elapsed(started),
         reason:safe(e)};
-      errors.push(entry);log('TWENTY_SECOND_ROUTE_ERROR',entry);
+      errors.push(entry);log('TIMED_ROUTE_ERROR',entry);
     }
     const remaining=deadline-tick();
     // An API key is optional. Allow space between Jupiter /order calls
@@ -526,7 +527,7 @@ async function runTwentySecondRouteSession(){
   const latencies=observations.map(x=>x.quoteAndDecisionMs).sort((a,b)=>a-b);
   const p=q=>latencies.length?latencies[Math.min(latencies.length-1,
     Math.max(0,Math.ceil(latencies.length*q)-1))]:null;
-  const summary={configuredDurationMs:20000,
+  const summary={configuredDurationMs:durationMs,
     elapsedMs:elapsed(started),intentsAttempted:attempted,
     decisionsMade:observations.length,failedDecisions:errors.length,
     buys:observations.filter(x=>x.direction==='buy').length,
@@ -542,10 +543,10 @@ async function runTwentySecondRouteSession(){
     actualTradingSession:false,onchainTrades:0,realSolSpent:0,
     originalTradingWorkerIntegrated:false,
     noSingleVenuePinning: true};
-  results.twentySecondSession={summary,observations,errors};
-  log('TWENTY_SECOND_ROUTING_EVALUATION',summary);
-  results.passed=observations.length>=4 && errors.length===0;
-  if(!results.passed)throw Error('TWENTY_SECOND_ROUTING_ACCEPTANCE_FAILED');
+  results.timedRoutingSession={summary,observations,errors};
+  log('TIMED_ROUTING_EVALUATION',summary);
+  results.passed=observations.length >= (durationMs===120000?30:4) && errors.length===0;
+  if(!results.passed)throw Error('TIMED_ROUTING_ACCEPTANCE_FAILED');
 }
 
 async function liveTrade(){
@@ -628,7 +629,8 @@ async function liveTrade(){
     if(process.argv[2]==='--self-test')await selfTest();
     else if(process.argv[2]==='--preflight')await preflight();
     else if(process.argv[2]==='--matrix')await quoteMatrix();
-    else if(process.argv[2]==='--20s')await runTwentySecondRouteSession();
+    else if(process.argv[2]==='--20s')await runTimedRouteSession(20000);
+    else if(process.argv[2]==='--120s')await runTimedRouteSession(120000);
     else if(process.argv[2]==='--live')await liveTrade();
     else throw Error('ARGUMENT_MUST_BE_--self-test_OR_--live');
   }catch(e){results.passed=false;results.error=safe(e);console.error('AUTO_SPOT_QA_FAILED '+safe(e));process.exitCode=1;}
