@@ -1,3 +1,5 @@
+# NO-BROADCAST audit gate for exact latest source 9aa9b3bb1e1644aca78e04881d5925c031f4b7aa
+# Includes dashboard-to-Jito retry fence, crash persistence and Token-2022 transfer/withdrawal.
 # Frozen-SHA QA: mint-only classic SPL/Token-2022 duplicate-request recovery regression; no broadcast.
 # Current fee-withdrawal authority API regression included in entire no-broadcast bot check.
 # Final audited Token-2022 fee-mint and fee-withdrawal dashboard code — compile and regression gate.
@@ -43,7 +45,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: fix/pump-trade-validation-2026-12-09
+          ref: 9aa9b3bb1e1644aca78e04881d5925c031f4b7aa
           path: bot
           persist-credentials: false
       - name: Pin exact bot source SHA for ALL test jobs
