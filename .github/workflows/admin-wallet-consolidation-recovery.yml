@@ -44,19 +44,7 @@ jobs:
     environment:
       name: ENV
     env:
-      RPC_URL: ${{ secrets.RPC_URL }}
       SWEEP_EVIDENCE_DIR: ${{ github.workspace }}/sweep-evidence
-      QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
-      SWEEP_FUNDER_KEY: ${{ secrets.SWEEP_FUNDER_KEY }}
-      SWEEP_WALLETS_JSON: ${{ secrets.SWEEP_WALLETS_JSON }}
-      ADMIN_WALLET_PRIVATE_KEY: ${{ secrets.ADMIN_WALLET_PRIVATE_KEY }}
-      ADMIN_WALLET_KEYPAIR_JSON: ${{ secrets.ADMIN_WALLET_KEYPAIR_JSON }}
-      ADMIN_WALLET_KEYPAIR: ${{ secrets.ADMIN_WALLET_KEYPAIR }}
-      ADMIN_KEYPAIR_JSON: ${{ secrets.ADMIN_KEYPAIR_JSON }}
-      ADMIN_KEYPAIR: ${{ secrets.ADMIN_KEYPAIR }}
-      MAIN_WALLET_PRIVATE_KEY: ${{ secrets.MAIN_WALLET_PRIVATE_KEY }}
-      MAIN_WALLET_KEYPAIR_JSON: ${{ secrets.MAIN_WALLET_KEYPAIR_JSON }}
-      MAIN_WALLET_KEYPAIR: ${{ secrets.MAIN_WALLET_KEYPAIR }}
     steps:
       - name: Checkout public-only inventory and no-broadcast signer audit
         uses: actions/checkout@v4
@@ -67,6 +55,19 @@ jobs:
           node-version: '22'
       - name: Read-only signer/address coverage and finalized SOL balances - NO SPENDING
         shell: bash
+        env:
+          RPC_URL: ${{ secrets.RPC_URL }}
+          QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+          SWEEP_FUNDER_KEY: ${{ secrets.SWEEP_FUNDER_KEY }}
+          SWEEP_WALLETS_JSON: ${{ secrets.SWEEP_WALLETS_JSON }}
+          ADMIN_WALLET_PRIVATE_KEY: ${{ secrets.ADMIN_WALLET_PRIVATE_KEY }}
+          ADMIN_WALLET_KEYPAIR_JSON: ${{ secrets.ADMIN_WALLET_KEYPAIR_JSON }}
+          ADMIN_WALLET_KEYPAIR: ${{ secrets.ADMIN_WALLET_KEYPAIR }}
+          ADMIN_KEYPAIR_JSON: ${{ secrets.ADMIN_KEYPAIR_JSON }}
+          ADMIN_KEYPAIR: ${{ secrets.ADMIN_KEYPAIR }}
+          MAIN_WALLET_PRIVATE_KEY: ${{ secrets.MAIN_WALLET_PRIVATE_KEY }}
+          MAIN_WALLET_KEYPAIR_JSON: ${{ secrets.MAIN_WALLET_KEYPAIR_JSON }}
+          MAIN_WALLET_KEYPAIR: ${{ secrets.MAIN_WALLET_KEYPAIR }}
         run: |
           set -euo pipefail
           set +x
@@ -92,7 +93,6 @@ jobs:
     environment:
       name: ENV
     env:
-      RPC_URL: ${{ secrets.RPC_URL }}
       CI: 'true'
       DRY_RUN: 'false'
       JITO_ENABLED: 'false'
@@ -101,17 +101,6 @@ jobs:
       MAX_ADMIN_RENT_AND_FEES_SOL: ${{ inputs.max_admin_rent_and_fees_sol }}
       SWEEP_EVIDENCE_DIR: ${{ github.workspace }}/sweep-evidence
       TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
-      QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
-      SWEEP_FUNDER_KEY: ${{ secrets.SWEEP_FUNDER_KEY }}
-      SWEEP_WALLETS_JSON: ${{ secrets.SWEEP_WALLETS_JSON }}
-      ADMIN_WALLET_PRIVATE_KEY: ${{ secrets.ADMIN_WALLET_PRIVATE_KEY }}
-      ADMIN_WALLET_KEYPAIR_JSON: ${{ secrets.ADMIN_WALLET_KEYPAIR_JSON }}
-      ADMIN_WALLET_KEYPAIR: ${{ secrets.ADMIN_WALLET_KEYPAIR }}
-      ADMIN_KEYPAIR_JSON: ${{ secrets.ADMIN_KEYPAIR_JSON }}
-      ADMIN_KEYPAIR: ${{ secrets.ADMIN_KEYPAIR }}
-      MAIN_WALLET_PRIVATE_KEY: ${{ secrets.MAIN_WALLET_PRIVATE_KEY }}
-      MAIN_WALLET_KEYPAIR_JSON: ${{ secrets.MAIN_WALLET_KEYPAIR_JSON }}
-      MAIN_WALLET_KEYPAIR: ${{ secrets.MAIN_WALLET_KEYPAIR }}
     steps:
       - name: Checkout recovery workflow, allowlist and NO-SECRETS source
         uses: actions/checkout@v4
@@ -127,6 +116,24 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Verify protected admin secret exists - never print its contents
+        shell: bash
+        env:
+          ADMIN_WALLET_PRIVATE_KEY: ${{ secrets.ADMIN_WALLET_PRIVATE_KEY }}
+          ADMIN_WALLET_KEYPAIR_JSON: ${{ secrets.ADMIN_WALLET_KEYPAIR_JSON }}
+          ADMIN_WALLET_KEYPAIR: ${{ secrets.ADMIN_WALLET_KEYPAIR }}
+          ADMIN_KEYPAIR_JSON: ${{ secrets.ADMIN_KEYPAIR_JSON }}
+          ADMIN_KEYPAIR: ${{ secrets.ADMIN_KEYPAIR }}
+          MAIN_WALLET_PRIVATE_KEY: ${{ secrets.MAIN_WALLET_PRIVATE_KEY }}
+          MAIN_WALLET_KEYPAIR_JSON: ${{ secrets.MAIN_WALLET_KEYPAIR_JSON }}
+          MAIN_WALLET_KEYPAIR: ${{ secrets.MAIN_WALLET_KEYPAIR }}
+        run: |
+          set -euo pipefail
+          set +x
+          if [ -z "${ADMIN_WALLET_PRIVATE_KEY:-}${ADMIN_WALLET_KEYPAIR_JSON:-}${ADMIN_WALLET_KEYPAIR:-}${ADMIN_KEYPAIR_JSON:-}${ADMIN_KEYPAIR:-}${MAIN_WALLET_PRIVATE_KEY:-}${MAIN_WALLET_KEYPAIR_JSON:-}${MAIN_WALLET_KEYPAIR:-}" ]; then
+            echo "::error::NO ADMIN SIGNER CONFIGURED IN ENV. Add ADMIN_WALLET_PRIVATE_KEY; do not choose QA or SWEEP_FUNDER as the admin."
+            exit 2
+          fi
       - name: Validate pinned source, approval, key presence and syntax BEFORE spending
         shell: bash
         run: |
@@ -137,12 +144,7 @@ jobs:
           test "$(git -C bot rev-parse HEAD)" = "6e5ae057904472d8f4eced34c64ca4f298cef395"
           test "$DRY_RUN" = false
           test "$JITO_ENABLED" = false
-          test -n "${RPC_URL:-}"
           node --check qa/admin-sweep-production-live.cjs
-          if [ -z "${ADMIN_WALLET_PRIVATE_KEY:-}${ADMIN_WALLET_KEYPAIR_JSON:-}${ADMIN_WALLET_KEYPAIR:-}${ADMIN_KEYPAIR_JSON:-}${ADMIN_KEYPAIR:-}${MAIN_WALLET_PRIVATE_KEY:-}${MAIN_WALLET_KEYPAIR_JSON:-}${MAIN_WALLET_KEYPAIR:-}" ]; then
-            echo "::error::NO ADMIN SIGNER CONFIGURED IN ENV. Add ADMIN_WALLET_PRIVATE_KEY; do not choose QA or SWEEP_FUNDER as the admin."
-            exit 2
-          fi
           if [ "$CONFIRM_ADMIN_PUBLIC_ADDRESS" = NOT_SET ]; then
             echo "::error::Full verified ADMIN public address must be typed to approve live recovery."
             exit 2
@@ -151,10 +153,24 @@ jobs:
           (cd bot/src && ./node_modules/.bin/tsc --noEmit)
       - name: REAL MAINNET - transfer owned tokens, close accounts and sweep SOL to signer-verified admin
         shell: bash
+        env:
+          RPC_URL: ${{ secrets.RPC_URL }}
+          QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+          SWEEP_FUNDER_KEY: ${{ secrets.SWEEP_FUNDER_KEY }}
+          SWEEP_WALLETS_JSON: ${{ secrets.SWEEP_WALLETS_JSON }}
+          ADMIN_WALLET_PRIVATE_KEY: ${{ secrets.ADMIN_WALLET_PRIVATE_KEY }}
+          ADMIN_WALLET_KEYPAIR_JSON: ${{ secrets.ADMIN_WALLET_KEYPAIR_JSON }}
+          ADMIN_WALLET_KEYPAIR: ${{ secrets.ADMIN_WALLET_KEYPAIR }}
+          ADMIN_KEYPAIR_JSON: ${{ secrets.ADMIN_KEYPAIR_JSON }}
+          ADMIN_KEYPAIR: ${{ secrets.ADMIN_KEYPAIR }}
+          MAIN_WALLET_PRIVATE_KEY: ${{ secrets.MAIN_WALLET_PRIVATE_KEY }}
+          MAIN_WALLET_KEYPAIR_JSON: ${{ secrets.MAIN_WALLET_KEYPAIR_JSON }}
+          MAIN_WALLET_KEYPAIR: ${{ secrets.MAIN_WALLET_KEYPAIR }}
         run: |
           set -euo pipefail
           set +x
           umask 077
+          test -n "${RPC_URL:-}" || { echo '::error::RPC_URL missing from ENV'; exit 2; }
           node -r ./bot/src/node_modules/ts-node/register/transpile-only \
             qa/admin-sweep-production-live.cjs --live
       - name: Preserve public receipts and custody journals - NO PRIVATE KEYS
