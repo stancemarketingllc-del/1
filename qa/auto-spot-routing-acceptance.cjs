@@ -261,6 +261,32 @@ async function jupiterSubmit({conn,key,order,direction,amount}){
   }
   throw Error('JUPITER_UNRESOLVED_DO_NOT_RETRY_'+sig);
 }
+async function preflight(){
+  if(!process.env.RPC_URL || !process.env.RPC_URL.startsWith('https://'))
+    throw Error('CONFIGURED_RPC_URL_REQUIRED_FOR_READONLY_PREFLIGHT');
+  const {Connection,Keypair,PublicKey}=requireBot('@solana/web3.js');
+  const {Raydium}=requireBot('@raydium-io/raydium-sdk-v2');
+  const BN=requireBot('bn.js');
+  const {quoteCpmmExactInput}=require('../bot/src/RaydiumSwap.ts');
+  const conn=new Connection(process.env.RPC_URL,{commitment:'confirmed',disableRetryOnRateLimit:true});
+  const started=tick();
+  const [solBalance,token]=await Promise.all([
+    conn.getBalance(new PublicKey(OWNER),'confirmed'),
+    ownedToken(conn,PublicKey),
+  ]);
+  log('READONLY_WALLET_STATE',{wallet:OWNER,lamports:solBalance,
+    existingTokenUnits:token.units.toString(),tokenDecimals:token.decimals});
+  const disposableReadOnlyKey=Keypair.generate();
+  const sdk=await Raydium.load({owner:disposableReadOnlyKey,connection:conn,
+    cluster:'mainnet',disableFeatureCheck:true,disableLoadToken:true,
+    blockhashCommitment:'confirmed'});
+  const route=await quoteBoth({conn,key:disposableReadOnlyKey,sdk,BN,
+    quoteCpmmExactInput,amount:BUY_LAMPORTS,inputMint:SOL,outputMint:RAY});
+  log('READONLY_MAINNET_PREFLIGHT_PASS',{decision:route.decision.chosen,
+    compared:route.decision.compared,quoteMs:route.routeMs,
+    totalReadOnlyMs:elapsed(started),signing:false,broadcast:false,solSpent:0});
+  results.passed=true;
+}
 async function liveTrade(){
   if(process.env.GITHUB_ACTIONS!=='true'||process.env.GITHUB_EVENT_NAME!=='workflow_dispatch'||
      process.env.GITHUB_RUN_NUMBER!=='2'||process.env.GITHUB_RUN_ATTEMPT!=='1'||
@@ -327,6 +353,7 @@ async function liveTrade(){
 (async()=>{
   try{
     if(process.argv[2]==='--self-test')await selfTest();
+    else if(process.argv[2]==='--preflight')await preflight();
     else if(process.argv[2]==='--live')await liveTrade();
     else throw Error('ARGUMENT_MUST_BE_--self-test_OR_--live');
   }catch(e){results.passed=false;results.error=safe(e);console.error('AUTO_SPOT_QA_FAILED '+safe(e));process.exitCode=1;}
