@@ -53,7 +53,7 @@ const evidence={
   lane:process.env.ACCEPTANCE_LANE||'',
   testedAt:new Date().toISOString(),owner:OWNER,
   pair:'SOL/USDC',inputLamports:INPUT.toString(),
-  broadcastCount:0,passed:false,reason:'NOT_STARTED',
+  broadcastCount:0,passed:false,reason:'NOT_STARTED',legs:[],
   router:null,signature:null,finalizedSlot:null,transactionFeeLamports:null,
   inputSolDebitLamports:null,receivedUsdcBaseUnits:null,
 };
@@ -86,13 +86,25 @@ function readOwnerKey(){
     throw Error('QA_WALLET_OWNER_MISMATCH');
   return key;
 }
-function assertSpotIntent(data){
-  if(data.inputMint!==SOL||data.outputMint!==USDC||
-     String(data.inAmount)!==INPUT.toString()||
-     !/^[1-9][0-9]*$/.test(String(data.outAmount))||
-     BigInt(data.outAmount)===0n)
+function assertSpotIntent(data,intent){
+  if(!data || data.inputMint!==intent.inputMint ||
+     data.outputMint!==intent.outputMint ||
+     String(data.inAmount)!==intent.inputAmountBaseUnits ||
+     !/^[1-9][0-9]*$/.test(String(data.outAmount)) ||
+     BigInt(data.outAmount)<=0n)
     throw Error('ORDER_OR_BUILD_INPUT_OUTPUT_MISMATCH');
-  // Never permit an order that claims zero/negative output.
+  if(intent.direction==='sell' &&
+     BigInt(data.outAmount)>10000000n)
+    throw Error('SELL_QUOTE_EXCEEDS_0_01_SOL_LIMIT');
+}
+function makeIntent(direction,amount,leg){
+  if(direction!=='buy'&&direction!=='sell')throw Error('INVALID_LEG_DIRECTION');
+  if(!/^[1-9][0-9]*$/.test(String(amount))||BigInt(amount)>(1n<<64n)-1n)
+    throw Error('INVALID_LEG_AMOUNT');
+  if(direction==='buy'&&BigInt(amount)!==INPUT)
+    throw Error('BUY_LAMPORTS_CAP_VIOLATED');
+  return {direction,inputMint:direction==='buy'?SOL:USDC,
+    outputMint:direction==='buy'?USDC:SOL,inputAmountBaseUnits:String(amount),leg};
 }
 async function requestJson(url){
   const ctrl=new AbortController();
@@ -160,7 +172,7 @@ function totalOwnedTokens(rows,owner,mint){
   }
   return n;
 }
-async function waitFinalReceipt(conn,signature,originalMessage){
+async function waitFinalReceipt(conn,signature,originalMessage,intent,router,pathLabel){
   for(let attempt=0;attempt<35;attempt++){
     let rec=null;
     try{
@@ -176,38 +188,50 @@ async function waitFinalReceipt(conn,signature,originalMessage){
       if(ownerIdx<0||!Array.isArray(rec.meta.preBalances)||
          !Array.isArray(rec.meta.postBalances))
         throw Error('FINALIZED_OWNER_BALANCE_MISSING');
-      const debit=BigInt(rec.meta.preBalances[ownerIdx])-
-        BigInt(rec.meta.postBalances[ownerIdx]);
-      const usdc=totalOwnedTokens(rec.meta.postTokenBalances,OWNER,USDC)-
+      const solDelta=BigInt(rec.meta.postBalances[ownerIdx])-
+        BigInt(rec.meta.preBalances[ownerIdx]);
+      const usdcDelta=totalOwnedTokens(rec.meta.postTokenBalances,OWNER,USDC)-
         totalOwnedTokens(rec.meta.preTokenBalances,OWNER,USDC);
-      // Request was SOL -> USDC. Contract must actually RECEIVE USDC.
-      if(debit<INPUT||debit>MAX_TOTAL_SOL_DEBIT||usdc<=0n)
-        throw Error('FINALIZED_OWNER_DEBIT_OR_USDC_CREDIT_INVALID');
-      if(!Number.isSafeInteger(rec.meta.fee)||rec.meta.fee>Number(MAX_PRIORITY_FEE))
+      if(intent.direction==='buy'){
+        if(solDelta> -INPUT||solDelta< -MAX_TOTAL_SOL_DEBIT||usdcDelta<=0n)
+          throw Error('FINALIZED_BUY_OWNER_DELTA_OR_OUTPUT_INVALID');
+      }else{
+        if(usdcDelta!== -BigInt(intent.inputAmountBaseUnits) ||
+           solDelta<=0n||solDelta>10000000n)
+          throw Error('FINALIZED_SELL_OWNER_DELTA_OR_SOL_CREDIT_INVALID');
+      }
+      if(!Number.isSafeInteger(rec.meta.fee)||rec.meta.fee<0||
+         rec.meta.fee>Number(MAX_PRIORITY_FEE))
         throw Error('FINALIZED_NETWORK_FEE_EXCEEDED');
+      const proof={
+        step:intent.leg,direction:intent.direction,path:pathLabel,router,
+        signature,finalizedSlot:rec.slot,tokenDeltaBaseUnits:usdcDelta.toString(),
+        nativeSolDeltaLamports:solDelta.toString(),networkFeeLamports:rec.meta.fee,
+        originalMessageVerified:true,explorer:'https://solscan.io/tx/'+signature,
+      };
+      evidence.legs.push(proof);
       evidence.signature=signature;
       evidence.finalizedSlot=rec.slot;
       evidence.transactionFeeLamports=rec.meta.fee;
-      evidence.inputSolDebitLamports=debit.toString();
-      evidence.receivedUsdcBaseUnits=usdc.toString();
-      return;
+      event('FINALIZED_VERIFIED_LEG',proof);
+      return proof;
     }
     await sleep(1600);
   }
-  throw Error('FINALIZED_OUTCOME_UNKNOWN_NO_RESUBMISSION');
+  throw Error('FINALIZED_OUTCOME_UNKNOWN_NO_RESUBMISSION_'+signature);
 }
-function durableCommit(signature,message){
-  // Local journal is fsynced before submission, never uploaded as artifact.
-  // GitHub runners are ephemeral; this is not a cross-run replay lock.
+function durableCommit(signature,message,leg){
+  // Local journal must be fsynced BEFORE the only submission.
+  // No keys or raw signed bytes stored in artifacts.
   const dirname=process.env.QA_PRIVATE_JOURNAL_DIR;
   if(!dirname||!path.isAbsolute(dirname))throw Error('PRIVATE_JOURNAL_DIR_REQUIRED');
   fs.mkdirSync(dirname,{recursive:true,mode:0o700});
-  const dest=path.join(dirname,'prepared-'+process.env.GITHUB_RUN_ID+'.json');
+  const dest=path.join(dirname,'prepared-'+process.env.GITHUB_RUN_ID+'-'+leg+'.json');
   const checksum=crypto.createHash('sha256').update(message).digest('hex');
   const fd=fs.openSync(dest,'wx',0o600);
   try{
     fs.writeFileSync(fd,JSON.stringify({owner:OWNER,signature,
-      requestLane:evidence.lane,messageSha256:checksum,createdAt:Date.now()}));
+      requestLane:evidence.lane,leg,messageSha256:checksum,createdAt:Date.now()}));
     fs.fsyncSync(fd);
   }finally{fs.closeSync(fd);}
   const dirfd=fs.openSync(dirname,'r');
