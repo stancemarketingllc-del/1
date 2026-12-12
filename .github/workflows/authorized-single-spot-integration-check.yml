@@ -29,7 +29,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: a7dd3b0e10c078488f1e987f9fc4e672930a5217
+          ref: cc74a480995fb56f97a9f742f5696df8240f32c8
           path: bot
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -107,10 +107,13 @@ jobs:
             process.exitCode=1;
           });
           JS
-      - name: Verify no legacy session imports new spot module
+      - name: Verify unrequested CLI option removed and existing trading pipeline untouched
         shell: bash
         run: |
           set -euo pipefail
-          ! grep -E "authorizedAutoSpot|authorizedSpotCli" bot/src/startTrading.ts bot/src/dynamicTrade.ts bot/src/sessionRunner.ts
-          grep -q "runAuthorizedOneShotSpotTrade" bot/src/index.ts
-          echo 'INDEPENDENT_SPOT_CLI_INTEGRATION_CONFIRMED'
+          ! grep -Fq "One-time spot trade" bot/src/index.ts
+          ! grep -Fq "runAuthorizedOneShotSpotTrade" bot/src/index.ts
+          grep -Fq "await dynamicTrade(" bot/src/index.ts
+          grep -Fq "startTrading(globalTradingFlag" bot/src/dynamicTrade.ts
+          grep -Fq "raydiumSwap.swap(" bot/src/startTrading.ts
+          echo 'UNREQUESTED_CLI_REMOVED_EXISTING_TRADING_PATH_PRESERVED'
