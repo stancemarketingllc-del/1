@@ -1,4 +1,4 @@
-name: Verify genuine single-wallet automatic spot integration - no broadcast
+name: QA exchange adapters only - NOT existing trading session integration
 on:
   push:
     branches: [main]
@@ -57,7 +57,7 @@ jobs:
           grep -Fq "prepareForwardBuild" bot/src/authorizedSpotForward.ts
           grep -Fq "executeAuthorizedAutoSpot" bot/src/authorizedSpotForward.ts
           grep -Fq "executeForwardJupiter" bot/src/authorizedSpotForward.ts
-          echo 'FORWARD_THREE_WAY_SPOT_WIRING_PRESENT'
+          echo 'INDEPENDENT_ADAPTERS_LINKED_TO_STANDALONE_MODULE_ONLY'
       - name: Run new unit tests for automatic execution adapter binding
         working-directory: bot
         run: |
@@ -116,4 +116,4 @@ jobs:
           grep -Fq "await dynamicTrade(" bot/src/index.ts
           grep -Fq "startTrading(globalTradingFlag" bot/src/dynamicTrade.ts
           grep -Fq "raydiumSwap.swap(" bot/src/startTrading.ts
-          echo 'UNREQUESTED_CLI_REMOVED_EXISTING_TRADING_PATH_PRESERVED'
+          echo 'NO_CORE_SESSION_EXECUTION_INTEGRATION_CLAIMED'
