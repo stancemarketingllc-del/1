@@ -380,14 +380,14 @@ function lookupTables(raw){
       }});
   });
 }
-async function buildLane(conn,key,lane){
+async function buildLane(conn,key,intent){
   const query=new URLSearchParams({
-    inputMint:SOL,outputMint:USDC,amount:INPUT.toString(),taker:OWNER,
-    slippageBps:'100',
+    inputMint:intent.inputMint,outputMint:intent.outputMint,
+    amount:intent.inputAmountBaseUnits,taker:OWNER,slippageBps:'100',
   });
-  if(lane==='build-jito-route')query.set('forJitoBundle','true');
+  // Build returns Metis instructions; Jito bundle route filtering is a separate test.
   const b=await requestJson('https://api.jup.ag/swap/v2/build?'+query);
-  assertSpotIntent(b);
+  assertSpotIntent(b,intent);
   evidence.router='metis';
   if(b.transactionVersion!=null&&Number(b.transactionVersion)!==0)
     throw Error('BUILD_V1_NOT_SUPPORTED_IN_QA');
@@ -462,11 +462,11 @@ async function buildLane(conn,key,lane){
   if(!checked.value||checked.value.err!==null)
     throw Error('BUILD_SIGNED_MAINNET_SIMULATION_FAILED');
   const signature=bs58.encode(Buffer.from(tx.signatures[0]));
-  event('BUILD_SIGNED_READY',{lane,signature,computeUnits:units,
-    forJitoBundleRequested:lane==='build-jito-route',
+  event('BUILD_SIGNED_READY',{leg:intent.leg,signature,computeUnits:units,
+    forJitoBundleRequested:false,
     submissionTransport:'RPC_NOT_JITO_BUNDLE'});
-  durableCommit(signature,Buffer.from(tx.message.serialize()));
-  evidence.broadcastCount=1;
+  durableCommit(signature,Buffer.from(tx.message.serialize()),intent.leg);
+  evidence.broadcastCount++;
   // One exact send. No SDK execute() and no hidden RPC retries.
   let sendError=null;
   try{
@@ -478,7 +478,8 @@ async function buildLane(conn,key,lane){
   // Even when transport failed, transaction might have landed. Reconcile the
   // originally signed signature; never build or send a replacement.
   event('BUILD_SUBMISSION',{signature,transportError:sendError});
-  await waitFinalReceipt(conn,signature,Buffer.from(tx.message.serialize()));
+  return await waitFinalReceipt(conn,signature,Buffer.from(tx.message.serialize()),
+    intent,'metis','build');
 }
 function selfTest(){
   if(!ALLOWED.has('order-jupiterz')||ALLOWED.has('wash-trading'))
