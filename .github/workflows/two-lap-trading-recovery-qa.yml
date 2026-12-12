@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       approval:
-        description: 'REAL MAINNET. Two rounds, each with RAY+USDC buys/sells and complete wallet recovery. Two 0.008 SOL child fundings plus fees.'
+        description: 'REAL MAINNET: two fresh wallets; RAY+USDC buy/sell, token closure, SOL recovery. 0.025 SOL minimum before each round.'
         required: true
         type: choice
         default: NOT_AUTHORIZED
@@ -46,6 +46,8 @@ jobs:
       CI: 'true'
       NEXT_TELEMETRY_DISABLED: '1'
       BOT_JITO_QA_APPROVAL: AUTHORIZE_TWO_MARKET_JITO_BUNDLE
+      # This floor is local to the two-lap QA; standalone Jito keeps 0.04 SOL.
+      QA_MIN_OWNER_LAMPORTS: '25000000'
       JITO_BLOCK_ENGINE_URL: https://ny.mainnet.block-engine.jito.wtf
       TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
     steps:
