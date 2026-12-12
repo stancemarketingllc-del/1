@@ -1,0 +1,146 @@
+name: Two-Lap Bot Trading and Recovery — No-SOL QA
+# Manual owner action only. No push/schedule trigger, no deployments or transactions.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  two-lap-trading-recovery:
+    name: Two trading laps, interrupted recovery, final wallet verification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      QA_MAX_LAPS: '2'
+      E2E_STRATEGY: 'INCREASE_HOLDERS'
+      N_WALLETS: '4'
+      SIM_INITIAL_SOL: '0.25'
+      TRADE_DURATION_HOLDER_MS: '10000'
+      BUY_DURATION_MS: '2500'
+      HOLDER_SELL_DURATION_MS: '1600'
+      SELL_DURATION_MS: '1600'
+      LOOP_INTERVAL_MS: '350'
+      RPC_URL: 'https://api.mainnet-beta.solana.com'
+      SESSION_DIR: ${{ runner.temp }}/two-lap-sessions
+      RECOVERY_DIR: ${{ runner.temp }}/two-lap-recovery
+      TRADE_JOURNAL_DIR: ${{ runner.temp }}/two-lap-trade-journal
+      CUSTODY_JOURNAL_DIR: ${{ runner.temp }}/two-lap-custody-journal
+      # Disposable QA-only test key; no production signer or account.
+      SESSION_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000001'
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - name: Checkout exactly the previously accepted bot revision
+        uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 6e5ae057904472d8f4eced34c64ca4f298cef395
+          path: bot
+          persist-credentials: false
+
+      - name: Verify frozen source and no-funded safety limits
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C bot rev-parse HEAD)" = "6e5ae057904472d8f4eced34c64ca4f298cef395"
+          test "$DRY_RUN" = true
+          test "$JITO_ENABLED" = false
+          test "$QA_MAX_LAPS" = 2
+          test -z "${ADMIN_WALLET_PRIVATE_KEY:-}"
+          test -z "${QA_WALLET_BACKUP_JSON:-}"
+          test -z "${PINATA_JWT:-}"
+          mkdir -p "$SESSION_DIR" "$RECOVERY_DIR" "$TRADE_JOURNAL_DIR" "$CUSTODY_JOURNAL_DIR"
+          echo "BOT_SOURCE_SHA=6e5ae057904472d8f4eced34c64ca4f298cef395"
+          echo "QA is dry-run only; no funded Solana transactions."
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install locked dependencies without lifecycle scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd bot && npm ci --ignore-scripts --no-audit --no-fund)
+          (cd bot/src && npm ci --ignore-scripts --no-audit --no-fund)
+
+      - name: Verify crash, restart, wallet rotation, recovery and Jito receipts
+        working-directory: bot
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --silent --runTestsByPath \
+            tests/unit/process-lifecycle-crash.test.ts \
+            tests/unit/persistent-wallet-restart.test.ts \
+            tests/unit/multi-generation-custody.test.ts \
+            tests/unit/rotation-funding-lifecycle.test.ts \
+            tests/unit/shutdown-lifecycle.test.ts \
+            tests/unit/jito-bundle.test.ts
+
+      - name: Run actual dynamicTrade engine for exactly two short simulated laps
+        working-directory: bot/src
+        shell: bash
+        run: |
+          set -euo pipefail
+          node -r ts-node/register/transpile-only test-e2e.ts 2>&1 | tee "$RUNNER_TEMP/two-lap-engine.log"
+
+      - name: Fresh-process final recovery audit — two rounds, keys and rotation
+        working-directory: bot/src
+        shell: bash
+        run: |
+          set -euo pipefail
+          node -r ts-node/register/transpile-only <<'NODE'
+          const fs=require('fs'),path=require('path'),assert=require('assert/strict');
+          const bs58=require('bs58');
+          const {Keypair}=require('@solana/web3.js');
+          const {decrypt}=require('./sessionEncryption');
+          const log=fs.readFileSync(path.join(process.env.RUNNER_TEMP,'two-lap-engine.log'),'utf8')
+            .replace(/\x1b\[[0-9;]*m/g,'');
+          const start1=log.indexOf('Starting Trading Lap 1');
+          const start2=log.indexOf('Starting Trading Lap 2');
+          assert(start1>=0 && start2>start1, 'Both real engine lap starts must be present');
+          assert(log.includes('E2E_VERIFIED_ROTATION_AND_COLLECTION'),
+            'Trading engine did not prove two completed laps with rotation/collection');
+          for (const [label,part] of [['1',log.slice(start1,start2)],['2',log.slice(start2)]]) {
+            assert(part.includes('Successful Buy'),'Lap '+label+' has no simulated buy');
+            assert(part.includes('Successful Sell'),'Lap '+label+' has no simulated sell');
+          }
+          const files=fs.readdirSync(process.env.SESSION_DIR).filter(n=>n.endsWith('_session.json'));
+          assert.equal(files.length,1,'Expected exactly one durable E2E session');
+          const session=JSON.parse(fs.readFileSync(path.join(process.env.SESSION_DIR,files[0]),'utf8'));
+          assert.equal(session.rotation?.stage,'complete','Rotation was not durably completed');
+          assert(session.wallets?.length>0,'No final active wallets saved');
+          assert(session.archivedWallets?.length>=4,'No previous wallet generation saved');
+          assert(session.holderWallets?.length>=4,'No prior holder keys recovered');
+          const all=[session.admin,...session.archivedWallets,...session.wallets,...session.holderWallets];
+          for(const row of all){
+            assert(row.address && row.privateKey,'Durable wallet record missing identity');
+            assert(/^([0-9a-f]{32}):([0-9a-f]{32}):([0-9a-f]+)$/i.test(row.privateKey),
+              'Wallet key must be encrypted at rest');
+            const recovered=Keypair.fromSecretKey(bs58.decode(decrypt(row.privateKey)));
+            assert.equal(recovered.publicKey.toBase58(),row.address,'Recovered wallet key mismatched');
+          }
+          const unique=new Set([...session.archivedWallets,...session.wallets].map(w=>w.address));
+          assert.equal(unique.size,session.archivedWallets.length+session.wallets.length,
+            'Overlapping wallet identities across generations');
+          const summary={result:'PASS',botCommit:'6e5ae057904472d8f4eced34c64ca4f298cef395',fundedTransactions:0,
+            completedTradingLaps:2,buysAndSellsVerifiedEachLap:true,
+            rotation:session.rotation.stage,activeWallets:session.wallets.length,
+            archivedWallets:session.archivedWallets.length,holderWallets:session.holderWallets.length,
+            encryptedWalletRecordsVerified:all.length,
+            interruptedProcessRecovery:'verified by preceding Jest suite'};
+          console.log('TWO_LAP_FINAL_RECOVERY_PASS '+JSON.stringify(summary));
+          fs.writeFileSync(path.join(process.env.RUNNER_TEMP,'two-lap-summary.json'),
+            JSON.stringify(summary,null,2)+'\n');
+          NODE
+
+      - name: Upload key-free summary only
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: two-lap-no-sol-recovery-summary
+          path: ${{ runner.temp }}/two-lap-summary.json
+          retention-days: 7
