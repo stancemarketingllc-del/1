@@ -212,7 +212,7 @@ jobs:
           }
           const tokenPrograms=[
             ['SPL','TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'],
-            ['Token2022','TokenzQdBNbLqP5VEhdkAS6EPF64QDJZ95riXkDN1Gq']
+            ['Token2022','TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb']
           ];
           async function main(){
             const genesis=await rpc('getGenesisHash',[]);
