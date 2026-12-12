@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-24.04
     environment:
       name: ENV
-    timeout-minutes: 15
+    timeout-minutes: 30
     env:
       CI: 'true'
       DRY_RUN: 'true'
@@ -58,17 +58,13 @@ jobs:
           grep -Fq "executeAuthorizedAutoSpot" bot/src/authorizedSpotForward.ts
           grep -Fq "executeForwardJupiter" bot/src/authorizedSpotForward.ts
           echo 'INDEPENDENT_ADAPTERS_LINKED_TO_STANDALONE_MODULE_ONLY'
-      - name: Run new unit tests for automatic execution adapter binding
+      - name: Run all existing bot unit tests including exchange, custody, and Jito modules - no broadcast
         working-directory: bot
-        run: |
-          ./node_modules/.bin/jest --config jest.config.js --runInBand --testPathPattern='authorized-auto-spot|spot-forward-routes' --verbose
-          echo 'AUTHORIZED_AUTO_SPOT_REGRESSION_PASS'
-      - name: Verify existing trade journal crash/restart safety - no signer or broadcast
-        working-directory: bot
+        shell: bash
         run: |
           set -euo pipefail
-          ./node_modules/.bin/jest --config jest.config.js --runInBand --testPathPattern='trade-journal|trade-retry-safety' --verbose
-          echo 'CORE_TRADE_JOURNAL_STATE_MACHINE_REGRESSIONS_PASS'
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --testPathPattern=tests/unit --silent
+          echo 'COMPLETE_BOT_UNIT_REGRESSION_GATE_PASSED'
       - name: Verify existing RaydiumSwap class can inspect actual Jupiter Order and Build routes - no signer
         shell: bash
         run: |
