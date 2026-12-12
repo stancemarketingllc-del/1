@@ -1,0 +1,97 @@
+name: READ ONLY - Recover December 2026 QA child public keys and check balances
+# Does not expose child secret key, move tokens, collect SOL, sign, or broadcast.
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/reconcile-december-qa-children-readonly.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reconcile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    environment: ENV
+    env:
+      QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+      RPC_URL: ${{ secrets.RPC_URL }}
+    steps:
+      - name: Regenerate PUBLIC addresses from original exact labels and inspect onchain assets - NO SEND
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          node <<'JS'
+          'use strict';
+          const crypto=require('node:crypto');
+          const ownerExpected='J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb';
+          const alphabet='123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+          const to58=b=>{let n=BigInt('0x'+Buffer.from(b).toString('hex')),s='';while(n){s=alphabet[Number(n%58n)]+s;n/=58n}let z=0;while(z<b.length&&b[z]===0)z++;return '1'.repeat(z)+s;};
+          const publicFromSeed=seed=>{
+            const priv=crypto.createPrivateKey({key:Buffer.concat([Buffer.from('302e020100300506032b657004220420','hex'),seed]),format:'der',type:'pkcs8'});
+            return to58(crypto.createPublicKey(priv).export({format:'der',type:'spki'}).subarray(-32));
+          };
+          const labels=[["qa-singlewallet-custody-v1-2026-12-11","5DCwyVYGmYCjh1TdBYSKMY7Fp7QHcWkg2UGrRq9Y54ve","custody-child"],["qa-singlewallet-custody-v2-2026-12-11","595EPQo2rSaz4YdCTz9tV1L3dhqjjT8sBXXRtJEiukjw","custody-child"],["qa-independent-jito-ray-and-usdc-2026-12-11-v1","GFZpYiDYQEoBZkMGaVDuk2CkoYFZoExNm5GmpvzRfvtz","jito-child"],["qa-independent-jito-ray-usdc-2026-12-12-round-1-v1",null,"two-lap-child-never-funded"],["qa-independent-jito-ray-usdc-2026-12-12-round-2-v1",null,"two-lap-child-never-funded"],["qa-token2022-fee-recipient-2026-12-11-v1",null,"token2022-test-recipient"],["qa-token2022-transfer-fee-mint-2026-12-11-v1","2VKwx8tvGBYVLj4jzaqhUsPiqzMKkDmgSmDxcvqJ3hrd","token2022-mint-account"],["stance-token2022-metadata-onmint-qa-20261211-v1","63KWZhkybx8fvp8dBu4SGeRWgEKqEbVKKQ7E8DJJrGLU","token2022-metadata-mint-account"],["pumpfun-single-token-creation-QA-20261211-v1",null,"pumpfun-mint-account"]];
+          async function main(){
+            const input=JSON.parse(process.env.QA_WALLET_BACKUP_JSON||'null');
+            if(!Array.isArray(input)||input.length!==64||input.some(x=>!Number.isInteger(x)||x<0||x>255))
+              throw Error('QA_ADMIN_JSON_NOT_CONFIGURED_CORRECTLY');
+            delete process.env.QA_WALLET_BACKUP_JSON;
+            const adminBytes=Buffer.from(input);input.fill(0);
+            if(publicFromSeed(adminBytes.subarray(0,32))!==ownerExpected)throw Error('ADMIN_WALLET_PUBLIC_MISMATCH');
+            const derived=labels.map(([label,expected,kind])=>{
+              const seed=crypto.createHmac('sha512',adminBytes).update(label).digest().subarray(0,32);
+              const address=publicFromSeed(seed);seed.fill(0);
+              if(expected&&address!==expected)throw Error('DERIVATION_MISMATCH_FOR_'+label);
+              return {label,address,kind,keyRecoverableFromQaAdmin:true};
+            });
+            adminBytes.fill(0);
+            const url=process.env.RPC_URL;
+            if(!/^https:\/\//.test(url||''))throw Error('NO_MAINNET_RPC');
+            let id=0;
+            async function rpc(method,params){
+              for(let attempt=0;attempt<4;attempt++){
+                try{
+                  const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:++id,method,params}),signal:AbortSignal.timeout(30000)});
+                  if(!r.ok)throw Error('HTTP_'+r.status);
+                  const j=await r.json();
+                  if(j.error)throw Error(method+'_RPC_ERROR');
+                  return j.result;
+                }catch(e){if(attempt===3)throw e;await new Promise(ok=>setTimeout(ok,(attempt+1)*900))}
+              }
+            }
+            if(await rpc('getGenesisHash',[])!=='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d')throw Error('NOT_MAINNET');
+            const accounts=await rpc('getMultipleAccounts',[derived.map(x=>x.address),{commitment:'finalized',encoding:'base64'}]);
+            if(accounts.value.length!==derived.length)throw Error('INCOMPLETE_ACCOUNT_CHECK');
+            const details=[];
+            for(let i=0;i<derived.length;i++){
+              const d=derived[i],acct=accounts.value[i];
+              const tokens=[];
+              if(!d.kind.includes('mint-account')){
+                for(const [p,program] of [['SPL','TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'],['Token2022','TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb']]){
+                  const q=await rpc('getTokenAccountsByOwner',[d.address,{programId:program},{encoding:'jsonParsed',commitment:'finalized'}]);
+                  for(const item of q.value||[]){
+                    const info=item.account?.data?.parsed?.info;
+                    tokens.push({program:p,address:item.pubkey,mint:info?.mint,rawAmount:info?.tokenAmount?.amount,state:info?.state,lamports:item.account?.lamports});
+                  }
+                }
+              }
+              const history=await rpc('getSignaturesForAddress',[d.address,{limit:5,commitment:'finalized'}]);
+              details.push({...d,accountExists:!!acct,lamports:acct?.lamports||0,
+                sol:(acct?.lamports||0)/1e9,accountOwnerProgram:acct?.owner||null,
+                tokenAccounts:tokens,confirmedTxHistory:history.length,
+                recentSignatures:history.map(h=>({signature:h.signature,slot:h.slot,err:h.err}))});
+              await new Promise(ok=>setTimeout(ok,130));
+            }
+            const child=details.filter(x=>!x.kind.includes('mint-account'));
+            console.log('DECEMBER_QA_DETERMINISTIC_WALLET_AUDIT '+JSON.stringify({
+              checkedAt:new Date().toISOString(),network:'mainnet-beta',verifiedAdmin:ownerExpected,
+              checkedDerivationLabels:labels.length,childWallets:child.length,
+              childWalletSol:child.reduce((n,x)=>n+x.sol,0),
+              childWalletTokenAccounts:child.reduce((n,x)=>n+x.tokenAccounts.length,0),
+              wallets:details,noTransfers:true,noPrivateKeyOutput:true,
+              note:'Mint account lamports are program-state rent and cannot simply be swept as system-wallet SOL.'
+            }));
+          }
+          main().catch(e=>{console.error('QA_CHILD_READONLY_AUDIT_ERROR '+String(e.message).slice(0,200));process.exitCode=1});
+          JS
