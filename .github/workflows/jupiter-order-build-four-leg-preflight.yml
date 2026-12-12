@@ -1,0 +1,75 @@
+name: VERIFY Jupiter Order Build four-leg acceptance execution - NO BROADCAST
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/jupiter-order-build-four-leg-preflight.yml
+      - qa/jupiter-order-build-funded-qa.cjs
+      - qa/jupiter-order-build-contracts.cjs
+      - qa/jupiter-order-build-contracts.test.cjs
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: four-leg-jupiter-readonly-preflight
+  cancel-in-progress: true
+jobs:
+  mainnet-unsigned:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: ENV
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      RPC_URL: ${{ secrets.RPC_URL }}
+      JUPITER_API_KEY: ${{ secrets.JUPITER_API_KEY }}
+      TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Checkout audited Jupiter transaction instruction verifier
+        uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 4ca0766b6b94f6f4013ff8cbc7f71a622e2f659a
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact pinned bot dependencies without scripts
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Validate entire 4-leg executable and receipt accounting logic
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check qa/jupiter-order-build-funded-qa.cjs
+          node --check qa/jupiter-order-build-contracts.cjs
+          node --test qa/jupiter-order-build-contracts.test.cjs
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only \
+            qa/jupiter-order-build-funded-qa.cjs --self-test
+          echo FOUR_LEG_ACCEPTANCE_SOURCE_AND_CONTRACTS_PASS
+      - name: Mainnet API quotes, transaction compilation and unsigned simulation - no wallet key
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${RPC_URL:-}" || { echo RPC_URL_REQUIRED; exit 2; }
+          echo "::add-mask::$RPC_URL"
+          if [[ -n "${JUPITER_API_KEY:-}" ]]; then echo "::add-mask::$JUPITER_API_KEY"; fi
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only \
+            qa/jupiter-order-build-funded-qa.cjs --preflight
+          echo FOUR_LEG_JUPITER_MAINNET_BUY_EXECUTABLES_PREFLIGHT_PASS_NO_SEND
+      - name: Verify funded acceptance remains separately consent gated
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'JS'
+          const fs=require('fs');
+          const workflow=fs.readFileSync('.github/workflows/jupiter-order-build-mainnet-funded.yml','utf8');
+          if(!workflow.includes('if: '+'\u0024{{ false }}'))
+            throw Error('FUNDED_WORKFLOW_UNEXPECTEDLY_ENABLED');
+          console.log('FUNDED_WALLET_NEVER_EXPOSED_AND_MAINNET_BROADCAST_DISABLED');
+          JS
