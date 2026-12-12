@@ -78,6 +78,8 @@ async function run(){
   }
  }
  const frozenSources=[...new Set(sourceTokenHealth.filter(x=>x.frozen&&x.rawAmount!=='0').map(x=>x.sourceWallet))];
+ const frozenSolOnlySources=available.filter(x=>frozenSources.includes(x.address)&&x.lamports>100_000);
+ const normalRecoverSources=available.filter(x=>!frozenSources.includes(x.address));
  const report={
   schemaVersion:1,checkedAt:new Date().toISOString(),chain:'solana-mainnet-beta',
   scannedPublicAddresses:live.length,previouslyActiveWallets:active.length,
@@ -86,13 +88,15 @@ async function run(){
   adminIsQaSession,adminAppearsInAuditedScope:!!walletAdmin&&known.has(walletAdmin),
   availableSourceAddresses:available.map(x=>x.address),availableSourceCount:available.length,
   availableSourceTokenHealth:sourceTokenHealth,frozenNonzeroSourceWallets:frozenSources,
+  frozenSolOnlySourceAddresses:frozenSolOnlySources.map(x=>x.address),
+  frozenSolOnlySourceSolBeforeFee:frozenSolOnlySources.reduce((v,x)=>v+x.lamports,0)/1e9,
   knownSourceBalanceSol:available.reduce((v,x)=>v+x.lamports,0)/1e9,
   missingActiveSourceKeyAddresses:missing,missingActiveSourceKeyCount:missing.length,
   unknownSourceKeyAddresses:unknown,
   historicalWalletSolExcludingFee:totalWalletSol/1e9,
-  readyForAvailableSweep:adminIsQaSession&&adminLamports>=30_000_000&&available.length>0&&unknown.length===0&&frozenSources.length===0,
+  readyForAvailableSweep:adminIsQaSession&&adminLamports>=30_000_000&&(normalRecoverSources.length>0||frozenSolOnlySources.length>0)&&unknown.length===0,
   readyForCompleteSweep:adminIsQaSession&&adminLamports>=30_000_000&&available.length>0&&missing.length===0&&unknown.length===0&&frozenSources.length===0,
-  warning:'Incomplete sweeps leave nonzero funds or token rent at addresses without a source signer. All live transfers require a separate owner approval.',
+  warning:'Frozen-token source wallets permit SOL-only recovery with signed simulation, but their frozen tokens/rent remain untouched and full consolidation is not complete. All live transfers require an explicit manual run.',
   privateKeysLogged:false,signedTransactions:0,broadcasts:0
  };
  const root=process.env.SWEEP_EVIDENCE_DIR||path.join(process.cwd(),'sweep-evidence');
