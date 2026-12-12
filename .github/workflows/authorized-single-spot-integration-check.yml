@@ -10,12 +10,17 @@ permissions:
 jobs:
   verify-spot:
     runs-on: ubuntu-24.04
+    environment:
+      name: ENV
     timeout-minutes: 15
     env:
       CI: 'true'
       DRY_RUN: 'true'
       JITO_ENABLED: 'false'
       JUPITER_SPOT_EXECUTION_ENABLED: 'false'
+      RPC_URL: ${{ secrets.RPC_URL }}
+      JUPITER_API_KEY: ${{ secrets.JUPITER_API_KEY }}
+      TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
     steps:
       - uses: actions/checkout@v4
         with:
@@ -48,6 +53,43 @@ jobs:
         run: |
           ./node_modules/.bin/jest --config jest.config.js --runInBand --testPathPattern=authorized-auto-spot --verbose
           echo 'AUTHORIZED_AUTO_SPOT_REGRESSION_PASS'
+      - name: Verify the ACTUAL integrated auto spot planner on fresh mainnet buy and sell quotes
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${RPC_URL:-}" || { echo 'NO_CONFIGURED_MAINNET_RPC'; exit 2; }
+          echo "::add-mask::$RPC_URL"
+          if [[ -n "${JUPITER_API_KEY:-}" ]]; then echo "::add-mask::$JUPITER_API_KEY"; fi
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only <<'JS'
+          const {Connection}=require('./bot/src/node_modules/@solana/web3.js');
+          const {prepareAuthorizedAutoSpot}=require('./bot/src/authorizedAutoSpot.ts');
+          const connection=new Connection(process.env.RPC_URL,{
+            commitment:'confirmed',disableRetryOnRateLimit:true});
+          const request={
+            owner:'J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb',
+            tokenMint:'4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R',
+          };
+          (async()=>{
+            for(const [direction,inputAmountBaseUnits] of [
+              ['buy','1000000'],['sell','20000']
+            ]){
+              const plan=await prepareAuthorizedAutoSpot({
+                ...request,direction,inputAmountBaseUnits},connection);
+              const result={
+                direction,selected:plan.selection.chosen,compared:plan.selection.compared,
+                eligible:plan.quotes.map(q=>q.venue),
+                unavailable:plan.unavailable,
+                quoteAndDecisionMs:plan.quoteAndDecisionMs,
+                payloadBoundToCorrectAdapter:plan.selection.chosen===plan.candidate.kind,
+              };
+              if(!result.payloadBoundToCorrectAdapter)throw Error('REAL_VENUE_MISMATCH');
+              console.log('REAL_BOT_AUTO_SPOT_PLAN '+JSON.stringify(result));
+            }
+          })().catch(e=>{
+            console.error('REAL_BOT_AUTO_SPOT_PLAN_FAILED '+String(e.message||e)
+              .replace(/https?:\\/\\/\\S+/g,'[RPC hidden]'));process.exitCode=1;
+          });
+          JS
       - name: Verify no legacy session imports new spot module
         shell: bash
         run: |
