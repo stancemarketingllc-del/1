@@ -301,12 +301,22 @@ async function orderLane(conn,key,intent,{preflightOnly=false}={}){
   ]);
   const wsolAta=getAssociatedTokenAddressSync(
     new PublicKey(SOL),key.publicKey,false,TOKEN_PROGRAM_ID);
+  let orderPriceMicroLamports=0n,orderComputeLimit=200000n;
   for(const ix of tx.message.compiledInstructions){
     const pid=keys.get(ix.programIdIndex).toBase58();
     if(!permittedOrder.has(pid))
       throw Error('ORDER_UNREVIEWED_PROGRAM');
     const data=Buffer.from(ix.data);
     const acct=index=>keys.get(ix.accountKeyIndexes[index]);
+    if(pid===ComputeBudgetProgram.programId.toBase58()){
+      if(data[0]===2&&data.length===5){
+        orderComputeLimit=BigInt(data.readUInt32LE(1));
+        if(orderComputeLimit<1n||orderComputeLimit>1400000n)
+          throw Error('ORDER_COMPUTE_LIMIT_INVALID');
+      }else if(data[0]===3&&data.length===9){
+        orderPriceMicroLamports=data.readBigUInt64LE(1);
+      }else throw Error('ORDER_UNREVIEWED_COMPUTE_INSTRUCTION');
+    }
     if(pid===SystemProgram.programId.toBase58()){
       if(data.length!==12||data.readUInt32LE(0)!==2||
          acct(0).toBase58()!==OWNER||!acct(1).equals(wsolAta)||
@@ -328,6 +338,7 @@ async function orderLane(conn,key,intent,{preflightOnly=false}={}){
     if(pid===ASSOCIATED_TOKEN_PROGRAM_ID.toBase58()){
       const mintAddr=acct(3),ownerAddr=acct(2),ata=acct(1);
       if(!ownerAddr.equals(key.publicKey)||
+         !acct(5)?.equals(TOKEN_PROGRAM_ID)||
          ![SOL,USDC].includes(mintAddr.toBase58())||
          !ata.equals(getAssociatedTokenAddressSync(mintAddr,
            key.publicKey,false,TOKEN_PROGRAM_ID))||
@@ -335,6 +346,8 @@ async function orderLane(conn,key,intent,{preflightOnly=false}={}){
         throw Error('ORDER_UNAUTHORIZED_TOKEN_ACCOUNT_CREATE');
     }
   }
+  if(orderPriceMicroLamports*orderComputeLimit/1000000n > MAX_PRIORITY_FEE)
+    throw Error('ORDER_PRIORITY_FEE_EXCEEDS_CAP');
   if(raw.router==='metis'&&payer===OWNER){
     // Reuse audited signer-side instruction allowlist from the bot.
     const {reviewStandaloneJupiterInstructions}=
@@ -354,7 +367,9 @@ async function orderLane(conn,key,intent,{preflightOnly=false}={}){
   const validHeight=Number(raw.lastValidBlockHeight);
   if(raw.router==='jupiterz'){
     // RFQ quotes expire quickly. Reject if no usable timestamp exists.
-    const until=Number(raw.expireAt);
+    let until=Number(raw.expireAt);
+    if(Number.isFinite(until)&&until<10000000000)until*=1000;
+    if(!Number.isFinite(until))until=Date.parse(String(raw.expireAt));
     if(!Number.isFinite(until)||until<=Date.now())
       throw Error('JUPITERZ_RFQ_EXPIRED_OR_UNKNOWN_TIMESTAMP');
   }else if(!Number.isSafeInteger(validHeight)||
