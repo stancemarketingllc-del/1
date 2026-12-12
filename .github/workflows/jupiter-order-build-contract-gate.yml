@@ -36,8 +36,8 @@ jobs:
           const yml=fs.readFileSync('.github/workflows/jupiter-order-build-mainnet-funded.yml','utf8');
           if(!yml.includes('if: '+'\u0024{{ false }}'))
             throw Error('OBSOLETE_FUNDED_JOB_MUST_REMAIN_DISABLED');
-          if(!yml.includes('github.run_attempt == 1'))
-            throw Error('FUNDED_REPLAY_PREVENTION_GUARD_MISSING');
+          if(!fs.readFileSync('qa/jupiter-order-build-funded-qa.cjs','utf8').includes("process.env.GITHUB_RUN_ATTEMPT!=='1'"))
+            throw Error('EXECUTOR_REPLAY_PREVENTION_GUARD_MISSING');
           if(!yml.includes('ACCEPTANCE_LANE: order-build-4leg'))
             throw Error('OBSOLETE_FOUR_LEG_WORKFLOW_NOT_IDENTIFIED');
           if(!yml.includes('qa/jupiter-order-build-funded-qa.cjs --preflight'))
