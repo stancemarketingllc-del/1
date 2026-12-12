@@ -81,17 +81,17 @@ jobs:
           node -r ./bot/src/node_modules/ts-node/register/transpile-only \
             qa/auto-spot-routing-acceptance.cjs --matrix
           echo 'ACTUAL_BOT_SPOT_ROUTING_MATRIX_DONE_NO_REAL_TRADES'
-      - name: Twenty-second continuous live-quote route switching evaluation - NO BROADCAST
+      - name: Two-minute continuous live-mainnet route switching evaluation - NO BROADCAST
         shell: bash
         run: |
           set -euo pipefail
           test -n "${RPC_URL:-}" || { echo 'EXISTING_ENV_RPC_URL_NOT_AVAILABLE'; exit 2; }
           echo "::add-mask::$RPC_URL"
           if [[ -n "${JUPITER_API_KEY:-}" ]]; then echo "::add-mask::$JUPITER_API_KEY"; fi
-          export QA_PUBLIC_REPORT_PATH="$GITHUB_WORKSPACE/reports/auto-spot-20-second-routing.json"
+          export QA_PUBLIC_REPORT_PATH="$GITHUB_WORKSPACE/reports/auto-spot-120-second-routing.json"
           node -r ./bot/src/node_modules/ts-node/register/transpile-only \
-            qa/auto-spot-routing-acceptance.cjs --20s
-          echo 'TWENTY_SECOND_MAINNET_ROUTE_SESSION_EVALUATED_NO_BROADCAST'
+            qa/auto-spot-routing-acceptance.cjs --120s
+          echo 'TWO_MINUTE_MAINNET_ROUTE_SESSION_EVALUATED_NO_BROADCAST'
       - name: Upload selector evidence without private keys
         if: always()
         uses: actions/upload-artifact@v4
