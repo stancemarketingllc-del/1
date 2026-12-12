@@ -1,0 +1,120 @@
+name: Read-only forensic trace - December 11 large SOL funding
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/trace-december-11-large-sol-transfer-readonly.yml']
+  workflow_dispatch:
+permissions: {contents: read}
+jobs:
+  trace:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    environment: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+    steps:
+      - name: Match public on-chain transactions, compare actual 0.06 vs possible 0.6 deposits - NO SEND
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'JS'
+          'use strict';
+          const targets=[["session_admin_QA","J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb"],["first_child_v1","5DCwyVYGmYCjh1TdBYSKMY7Fp7QHcWkg2UGrRq9Y54ve"],["funded_child_v2","595EPQo2rSaz4YdCTz9tV1L3dhqjjT8sBXXRtJEiukjw"],["jito_child","GFZpYiDYQEoBZkMGaVDuk2CkoYFZoExNm5GmpvzRfvtz"],["two_lap_child_1","BeogJfhNcVnafnKGmxrXrSft3amAK843jpr2bCiq4ZRa"],["two_lap_child_2","EidHqTNLK7NBEVg4ew4gSFQHzqh32DuKby2TieBbXSN9"],["SWEEP_FUNDER_2024_NOT_QA","3GTGuLuYLdKApqdSDFMKm5xJqbXFzHEZsjBtYf1avXQQ"],["platform_fee_wallet_not_user_custody","5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s"]];
+          const knownFunding='4DrUY7sjPAmFnxu1xpyrp5pzU4rmUFFs19Wq43BLVNVZGP32sTMtDAHZhG7WStz5yXRtBhVc83NxQ6iQDxJnKTVB';
+          const utcFrom=Math.floor(new Date('2026-12-10T00:00:00Z').getTime()/1000),
+            utcTo=Math.floor(new Date('2026-12-13T00:00:00Z').getTime()/1000);
+          const url=process.env.RPC_URL;
+          if(!/^https:\/\//.test(url||''))throw Error('RPC_URL_UNAVAILABLE');
+          let id=0;let count=0;
+          const sleep=ms=>new Promise(ok=>setTimeout(ok,ms));
+          async function rpc(method,params,retries=4){
+            for(let attempt=0;attempt<=retries;attempt++){
+              try{
+                const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},
+                  body:JSON.stringify({jsonrpc:'2.0',id:++id,method,params}),
+                  signal:AbortSignal.timeout(27000)});
+                if(r.status===429)throw Error('RPC_RATE_LIMIT');
+                if(!r.ok)throw Error('HTTP_'+r.status);
+                const j=await r.json();if(j.error)throw Error('RPC_'+method);
+                count++;return j.result;
+              }catch(e){if(attempt===retries)throw e;await sleep((attempt+1)*700)}
+            }
+          }
+          const txInfo=async(signature)=>rpc('getTransaction',[signature,{
+            encoding:'jsonParsed',commitment:'finalized',maxSupportedTransactionVersion:0
+          }]);
+          function transferList(tx,signature){
+            const all=[...(tx?.transaction?.message?.instructions||[]),
+              ...(tx?.meta?.innerInstructions||[]).flatMap(e=>e.instructions||[])];
+            const transferred=[];
+            for(const ins of all){
+              const info=ins.parsed?.info||{};
+              if(ins.program==='system'&&ins.parsed?.type==='transfer'&&info.source&&info.destination){
+                const lamports=Number(info.lamports);
+                if(Number.isFinite(lamports))transferred.push({
+                  signature,source:info.source,destination:info.destination,sol:lamports/1e9,
+                  slot:tx.slot,blockTime:tx.blockTime,successful:tx.meta?.err===null
+                });
+              }
+            }
+            return transferred;
+          }
+          (async()=>{
+            if(await rpc('getGenesisHash',[])!=='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d')
+              throw Error('WRONG_MAINNET');
+            const allSigs=new Map(),scope=[];
+            for(const [name,address] of targets){
+              let before=undefined,seen=0,pages=0,earliest=null;
+              while(pages<8){
+                const opts={limit:1000,commitment:'finalized'};
+                if(before)opts.before=before;
+                const batch=await rpc('getSignaturesForAddress',[address,opts]);
+                pages++;
+                for(const t of batch){
+                  if(t.blockTime&&t.blockTime<utcFrom){earliest=t.blockTime;break}
+                  if(t.blockTime&&t.blockTime>=utcFrom&&t.blockTime<utcTo){
+                    allSigs.set(t.signature,{signature:t.signature,time:t.blockTime,err:t.err});
+                    seen++;
+                  }
+                }
+                if(earliest||batch.length<1000)break;
+                before=batch[batch.length-1].signature;
+                await sleep(190);
+              }
+              scope.push({name,address,pages,inWindowSignatures:seen,earliestObserved:earliest});
+            }
+            allSigs.set(knownFunding,{signature:knownFunding,knownFunding:true});
+            const rows=[],unknownTx=[],sigs=[...allSigs.keys()];
+            for(let i=0;i<sigs.length;i++){
+              const signature=sigs[i];
+              let tx;
+              try{tx=await txInfo(signature)}catch(e){unknownTx.push(signature);continue}
+              if(!tx)continue;
+              const val=transferList(tx,signature).filter(t=>t.blockTime>=utcFrom&&t.blockTime<utcTo);
+              rows.push(...val);
+              if(i%12===11)await sleep(160);
+            }
+            const targetSet=new Set(targets.map(x=>x[1]));
+            const meaningful=rows.filter(x=>targetSet.has(x.source)||targetSet.has(x.destination));
+            const incoming=meaningful.filter(x=>targetSet.has(x.destination)).sort((a,b)=>b.sol-a.sol);
+            const large=rows.filter(x=>x.sol>=0.3).sort((a,b)=>b.sol-a.sol);
+            const first=rows.filter(x=>x.signature===knownFunding);
+            const flagged=meaningful.filter(x=>x.sol>=0.1);
+            const report={
+              checkedAt:new Date().toISOString(),network:'mainnet-beta',
+              windowUtc:{from:'2026-12-10T00:00:00Z',to:'2026-12-13T00:00:00Z'},
+              scanned:scope,uniqueTransactionsChecked:sigs.length,
+              transactionQueriesUnavailable:unknownTx.length,
+              confirmedPriorQAReceipt:first,
+              largestIncomingToKnownAddresses:incoming.slice(0,25),
+              anyTransfersGreaterThanOrEqualToPoint3Sol:large,
+              largeTransfersWithKnownRecipients:flagged,
+              allTransfersForQA:meaningful.filter(x=>
+               x.source==='J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb'||
+               x.destination==='J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb'),
+              queries:count,noWalletKeysRead:true,noBroadcast:true,
+              limitation:'Only public wallet addresses cited in the December test code were searched. A different unknown deposit destination would not appear.'
+            };
+            console.log('DECEMBER_11_SOL_DEPOSIT_FORENSIC_RESULT '+JSON.stringify(report));
+          })().catch(e=>{console.error('DECEMBER_CHAIN_TRACE_ERROR '+String(e.message));process.exitCode=1});
+          JS
