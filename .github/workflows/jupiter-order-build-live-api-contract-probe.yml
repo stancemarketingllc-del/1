@@ -1,0 +1,86 @@
+name: Jupiter Order + Build live mainnet API contract probe - NO SIGNER
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/jupiter-order-build-live-api-contract-probe.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: jupiter-order-build-live-api-contract-probe
+  cancel-in-progress: true
+jobs:
+  live-api-preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment:
+      name: ENV
+    env:
+      JUPITER_API_KEY: ${{ secrets.JUPITER_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Probe current public Order and Build shapes without keys, signatures or broadcasts
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          const SOL='So11111111111111111111111111111111111111112';
+          const USDC='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+          const taker='J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb';
+          const headers={Accept:'application/json'};
+          if(process.env.JUPITER_API_KEY)headers['x-api-key']=process.env.JUPITER_API_KEY;
+          async function probe(endpoint,direction,amount){
+            const query=new URLSearchParams({
+              inputMint:direction==='buy'?SOL:USDC,
+              outputMint:direction==='buy'?USDC:SOL,
+              amount,taker
+            });
+            const control=new AbortController();
+            const timeout=setTimeout(()=>control.abort(),16000);
+            let res,body;
+            try{
+              res=await fetch('https://api.jup.ag/swap/v2/'+endpoint+'?'+query,{
+                signal:control.signal,headers
+              });
+              body=await res.json();
+            }finally{clearTimeout(timeout);}
+            const blockhash=body?.blockhashWithMetadata?.blockhash;
+            const data={
+              api:endpoint,direction,http:res.status,
+              keys:Object.keys(body||{}).filter(x=>!/(transaction|instruction|data|secret)/i.test(x)),
+              router:body?.router||null,
+              quoteInput:body?.inAmount||null,
+              quoteOutput:body?.outAmount||null,
+              transactionAvailable:typeof body?.transaction==='string'&&body.transaction.length>100,
+              instructionAvailable:!!body?.swapInstruction,
+              swapProgram:body?.swapInstruction?.programId||null,
+              blockhashType:Array.isArray(blockhash)?'array':typeof blockhash,
+              lastValidBlockHeightType:typeof body?.blockhashWithMetadata?.lastValidBlockHeight,
+              lookupTablesType:Array.isArray(body?.addressesByLookupTableAddress)?'array':
+                typeof body?.addressesByLookupTableAddress,
+              errorCode:body?.errorCode||null,
+              apiError:body?.error?String(body.error).slice(0,120):null,
+              realMoneySpent:false
+            };
+            console.log('LIVE_JUPITER_API_PROBE '+JSON.stringify(data));
+            if(!res.ok)throw Error(endpoint+'_'+direction+'_HTTP_'+res.status);
+            if(endpoint==='order'&&typeof body?.router!=='string')
+              throw Error('ORDER_ROUTER_UNAVAILABLE');
+            if(endpoint==='build'&&!(body?.swapInstruction?.programId))
+              throw Error('BUILD_INSTRUCTION_UNAVAILABLE');
+            return data;
+          }
+          for(const [direction,amount] of [['buy','1000000'],['sell','25000']]){
+            for(const endpoint of ['order','build']){
+              await probe(endpoint,direction,amount);
+              await new Promise(r=>setTimeout(r,1250));
+            }
+          }
+          console.log('LIVE_ORDER_BUILD_API_SHAPE_PROBE_COMPLETE_NO_BROADCAST');
+          JS
