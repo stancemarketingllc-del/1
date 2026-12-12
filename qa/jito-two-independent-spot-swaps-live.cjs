@@ -25,6 +25,12 @@ const LABEL='qa-independent-jito-ray-and-usdc-2026-12-11-v1';
 const SESSION='qa_jito_two_independent_dex_buys_20261211_v1';
 const CHILD_FUND_LAMPORTS=8_000_000,BUY_SOL=0.001,TIP_LAMPORTS=10000;
 const APPROVAL='AUTHORIZE_TWO_MARKET_JITO_BUNDLE';
+// Lower limit applies ONLY to owner-approved two-round workflow. Normal Jito
+// standalone QA retains the original 0.04 SOL reserve; never accept <0.025.
+const MIN_OWNER_LAMPORTS=Number(process.env.QA_MIN_OWNER_LAMPORTS??'40000000');
+if(!Number.isSafeInteger(MIN_OWNER_LAMPORTS)||
+  ![25000000,40000000].includes(MIN_OWNER_LAMPORTS))
+  throw Error('UNSUPPORTED_QA_OWNER_RESERVE_LIMIT');
 const live=process.argv[2]==='--live';
 if(process.argv[2]!=='--live' && process.argv[2]!=='--preflight')
   throw Error('EXPLICIT_EXECUTION_MODE_REQUIRED');
@@ -42,7 +48,7 @@ if(!root||!path.isAbsolute(root))throw Error('OUTPUT_DIRECTORY_REQUIRED');
 fs.mkdirSync(root,{recursive:true,mode:0o700});
 const report={session:SESSION,live,stages:[],wallet:OWNER,
   limits:{childFundingLamports:CHILD_FUND_LAMPORTS,buySolEach:BUY_SOL,
-    tipLamports:TIP_LAMPORTS,mainWalletMinimumLamports:40000000},
+    tipLamports:TIP_LAMPORTS,mainWalletMinimumLamports:MIN_OWNER_LAMPORTS},
   trades:[],custody:[],bundle:null,final:null};
 const scrub=e=>String(e?.message??e).replace(/https?:\/\/[^\s"'<>]+/gi,'[RPC URL hidden]').slice(0,340);
 function write(stage,value={}){
@@ -116,8 +122,8 @@ async function run(){
     fetchPool(RAY,CPMM),fetchPool(USDC,AMM),
     tokenUnits(ownerKey.publicKey,RAY),tokenUnits(childKey.publicKey,USDC),
   ]);
-  if(mainBal<40000000||mainBal<CHILD_FUND_LAMPORTS+15000000)
-    throw Error('OWNER_BELOW_0_04_SOL_MINIMUM_NO_BROADCAST');
+  if(mainBal<MIN_OWNER_LAMPORTS||mainBal<CHILD_FUND_LAMPORTS+15000000)
+    throw Error('OWNER_BELOW_APPROVED_QA_MINIMUM_NO_BROADCAST_'+MIN_OWNER_LAMPORTS);
   if(childBal!==0||childHistory.length||childAccounts.value.length||
     usdcBefore.units!==0n)throw Error('EXISTING_CHILD_STATE_NO_BROADCAST');
   write('PREFLIGHT_PASS',{mainLamports:mainBal,childLamports:childBal,
