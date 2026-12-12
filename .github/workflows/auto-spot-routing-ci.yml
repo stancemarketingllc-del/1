@@ -14,9 +14,13 @@ permissions:
 jobs:
   test-actual-bot-code:
     runs-on: ubuntu-24.04
+    environment:
+      name: ENV
     timeout-minutes: 12
     env:
       CI: 'true'
+      RPC_URL: ${{ secrets.RPC_URL }}
+      JUPITER_API_KEY: ${{ secrets.JUPITER_API_KEY }}
       DRY_RUN: 'true'
       JITO_ENABLED: 'false'
       QA_BOT_SHA: b551b1a1a4516ff8cf004d5f87475be3bdc2a770
@@ -55,11 +59,22 @@ jobs:
           node -r ./bot/src/node_modules/ts-node/register/transpile-only \
             qa/auto-spot-routing-acceptance.cjs --self-test
           echo 'AUTO_SPOT_SWITCHER_BOTH_BRANCHES_PASS_NO_BROADCAST'
+      - name: Read-only actual mainnet Raydium and Jupiter quote preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${RPC_URL:-}" || { echo 'EXISTING_ENV_RPC_URL_NOT_AVAILABLE'; exit 2; }
+          echo "::add-mask::$RPC_URL"
+          if [[ -n "${JUPITER_API_KEY:-}" ]]; then echo "::add-mask::$JUPITER_API_KEY"; fi
+          export QA_PUBLIC_REPORT_PATH="$GITHUB_WORKSPACE/reports/auto-spot-real-quote-preflight.json"
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only \
+            qa/auto-spot-routing-acceptance.cjs --preflight
+          echo 'MAINNET_DIRECT_AND_JUPITER_QUOTE_READONLY_PASS_NO_BROADCAST'
       - name: Upload selector evidence without private keys
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: auto-spot-switcher-offline-proof
-          path: reports/auto-spot-selector-no-send.json
+          path: reports/auto-spot-*.json
           if-no-files-found: warn
           retention-days: 14
