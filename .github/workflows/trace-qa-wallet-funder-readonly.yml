@@ -1,0 +1,77 @@
+name: Trace original QA-wallet funding source — READ ONLY
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/trace-qa-wallet-funder-readonly.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  trace:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+    steps:
+      - name: Trace funding accounts and current balances without signing or sending
+        run: |
+          set -euo pipefail
+          node <<'JS'
+          const wallet='J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb';
+          const rpcUrl=process.env.RPC_URL;
+          if(!/^https:\/\//.test(rpcUrl||''))throw Error('RPC_URL_UNAVAILABLE');
+          let id=0;
+          async function rpc(method,params){
+            const response=await fetch(rpcUrl,{
+              method:'POST',headers:{'content-type':'application/json'},
+              body:JSON.stringify({jsonrpc:'2.0',id:++id,method,params}),
+              signal:AbortSignal.timeout(16000)
+            });
+            if(!response.ok)throw Error('RPC_HTTP_'+response.status+'_'+method);
+            const body=await response.json();
+            if(body.error)throw Error('RPC_ERROR_'+method);
+            return body.result;
+          }
+          (async()=>{
+            const [genesis,history,current]=await Promise.all([
+              rpc('getGenesisHash',[]),
+              rpc('getSignaturesForAddress',[wallet,{limit:40,commitment:'finalized'}]),
+              rpc('getBalance',[wallet,{commitment:'finalized'}])
+            ]);
+            if(genesis!=='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d')
+              throw Error('WRONG_NETWORK');
+            const deposits=[];
+            for(const row of history.slice().reverse()){
+              if(row.err)continue;
+              const tx=await rpc('getTransaction',[row.signature,{
+                encoding:'jsonParsed',commitment:'finalized',maxSupportedTransactionVersion:0
+              }]);
+              if(!tx)continue;
+              const transfers=[...(tx.transaction.message.instructions||[]),
+                ...(tx.meta?.innerInstructions||[]).flatMap(x=>x.instructions||[])];
+              for(const ix of transfers){
+                const info=ix.parsed?.info;
+                if(ix.program==='system'&&ix.parsed?.type==='transfer'&&info?.destination===wallet){
+                  deposits.push({sig:row.signature,source:info.source,lamports:Number(info.lamports),slot:tx.slot});
+                }
+              }
+              if(deposits.length>=12)break;
+            }
+            const candidates=[...new Set(deposits.map(x=>x.source))];
+            const funders=[];
+            for(const address of candidates){
+              let b;try{b=await rpc('getBalance',[address,{commitment:'finalized'}])}
+              catch(e){funders.push({address,error:String(e.message)});continue}
+              funders.push({address,lamports:b.value,sol:b.value/1e9,slot:b.context.slot});
+            }
+            console.log('QA_TEST_WALLET_FUNDING_TRACE_READONLY '+JSON.stringify({
+              qaWallet:wallet,qaWalletSol:current.value/1e9,
+              examinedSignatures:history.length,recordedIncomingTransfers:deposits,
+              sourceWalletBalances:funders,
+              sourceWalletsOverHalfSol:funders.filter(x=>x.sol>0.5).map(x=>x.address),
+              signatureOrWalletKeysExported:false,transactionsSent:0
+            }));
+          })().catch(e=>{console.error('QA_FUNDING_TRACE_STOPPED '+String(e.message));process.exitCode=1});
+          JS
