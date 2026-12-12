@@ -1,4 +1,4 @@
-name: VERIFY Jupiter Order Build four-leg acceptance execution - NO BROADCAST
+name: VERIFY Jupiter Order Build eight-leg acceptance execution - NO BROADCAST
 on:
   push:
     branches: [main]
@@ -11,7 +11,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: four-leg-jupiter-readonly-preflight
+  group: eight-leg-jupiter-readonly-preflight
   cancel-in-progress: true
 jobs:
   mainnet-unsigned:
@@ -42,7 +42,7 @@ jobs:
       - name: Install exact pinned bot dependencies without scripts
         working-directory: bot/src
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Validate entire 4-leg executable and receipt accounting logic
+      - name: Validate eight-leg executor and finalized receipt invariants
         shell: bash
         run: |
           set -euo pipefail
@@ -51,7 +51,7 @@ jobs:
           node --test qa/jupiter-order-build-contracts.test.cjs
           node -r ./bot/src/node_modules/ts-node/register/transpile-only \
             qa/jupiter-order-build-funded-qa.cjs --self-test
-          echo FOUR_LEG_ACCEPTANCE_SOURCE_AND_CONTRACTS_PASS
+          echo EIGHT_LEG_ACCEPTANCE_SOURCE_AND_CONTRACTS_PASS
       - name: Mainnet API quotes, transaction compilation and unsigned simulation - no wallet key
         shell: bash
         run: |
@@ -61,15 +61,23 @@ jobs:
           if [[ -n "${JUPITER_API_KEY:-}" ]]; then echo "::add-mask::$JUPITER_API_KEY"; fi
           node -r ./bot/src/node_modules/ts-node/register/transpile-only \
             qa/jupiter-order-build-funded-qa.cjs --preflight
-          echo FOUR_LEG_JUPITER_MAINNET_BUY_EXECUTABLES_PREFLIGHT_PASS_NO_SEND
-      - name: Verify funded acceptance remains separately consent gated
+          echo EIGHT_LEG_JUPITER_BUY_SELL_MAINNET_PREFLIGHT_PASS_NO_SEND
+      - name: Verify existing eight-leg funded Action requires explicit manual approval
         shell: bash
         run: |
           set -euo pipefail
           node <<'JS'
           const fs=require('fs');
           const workflow=fs.readFileSync('.github/workflows/jupiter-order-build-mainnet-funded.yml','utf8');
-          if(!workflow.includes('if: '+'\u0024{{ false }}'))
-            throw Error('FUNDED_WORKFLOW_UNEXPECTEDLY_ENABLED');
-          console.log('FUNDED_WALLET_NEVER_EXPOSED_AND_MAINNET_BROADCAST_DISABLED');
+          if(!workflow.includes("inputs.live_approval == 'I_AUTHORIZE_EIGHT_FUNDED_SPOT_SWAPS'"))
+            throw Error('EIGHT_LEG_EXPLICIT_OWNER_APPROVAL_MISSING');
+          if(!workflow.includes('ACCEPTANCE_LANE: order-build-8leg'))
+            throw Error('EIGHT_LEG_FUNDED_SOURCE_MISMATCH');
+          if(!workflow.includes('github.run_attempt == 1'))
+            throw Error('FUNDED_RERUN_GUARD_MISSING');
+          if(!workflow.includes('workflow_dispatch:') || workflow.includes('  push:'))
+            throw Error('FUNDED_WORKFLOW_MUST_BE_MANUAL_ONLY');
+          if(!workflow.includes('qa/jupiter-order-build-funded-qa.cjs --preflight'))
+            throw Error('FUNDED_PRESIGN_PREFLIGHT_MISSING');
+          console.log('EXISTING_EIGHT_LEG_ACTION_APPROVAL_AND_PRESIGN_GATES_PASS');
           JS
