@@ -1,0 +1,168 @@
+name: ADMIN RECOVERY - inventory, collect all tokens and sweep SOL to verified admin
+# Manual "RECOVER" sends REAL Solana mainnet transactions. Push is READ-ONLY.
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/admin-wallet-consolidation-recovery.yml'
+  workflow_dispatch:
+    inputs:
+      approval:
+        description: 'PREVIEW_ONLY is safe. Recovery options send REAL mainnet token/SOL transactions; partial means wallets without keys remain.'
+        required: true
+        type: choice
+        default: PREVIEW_ONLY
+        options:
+          - PREVIEW_ONLY
+          - RECOVER_AVAILABLE_VERIFIED_WALLETS
+          - RECOVER_ALL_27_VERIFIED_WALLETS
+      confirm_admin_address:
+        description: 'For LIVE recovery ONLY: type the full 32-byte Base58 admin address derived from ADMIN_WALLET_PRIVATE_KEY. NEVER paste a private key.'
+        required: true
+        type: string
+        default: NOT_SET
+      max_admin_rent_and_fees_sol:
+        description: 'LIVE only: cap max conservatively estimated admin rent and network-fee outlay'
+        type: choice
+        required: true
+        default: '0.05'
+        options:
+          - '0.05'
+          - '0.15'
+          - '0.30'
+          - '0.50'
+permissions:
+  contents: read
+concurrency:
+  group: admin-wallet-recovery-mainnet-2026-12-12
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      SWEEP_EVIDENCE_DIR: ${{ github.workspace }}/sweep-evidence
+      QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+      SWEEP_FUNDER_KEY: ${{ secrets.SWEEP_FUNDER_KEY }}
+      SWEEP_WALLETS_JSON: ${{ secrets.SWEEP_WALLETS_JSON }}
+      ADMIN_WALLET_PRIVATE_KEY: ${{ secrets.ADMIN_WALLET_PRIVATE_KEY }}
+      ADMIN_WALLET_KEYPAIR_JSON: ${{ secrets.ADMIN_WALLET_KEYPAIR_JSON }}
+      ADMIN_WALLET_KEYPAIR: ${{ secrets.ADMIN_WALLET_KEYPAIR }}
+      ADMIN_KEYPAIR_JSON: ${{ secrets.ADMIN_KEYPAIR_JSON }}
+      ADMIN_KEYPAIR: ${{ secrets.ADMIN_KEYPAIR }}
+      MAIN_WALLET_PRIVATE_KEY: ${{ secrets.MAIN_WALLET_PRIVATE_KEY }}
+      MAIN_WALLET_KEYPAIR_JSON: ${{ secrets.MAIN_WALLET_KEYPAIR_JSON }}
+      MAIN_WALLET_KEYPAIR: ${{ secrets.MAIN_WALLET_KEYPAIR }}
+    steps:
+      - name: Checkout public-only inventory and no-broadcast signer audit
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Read-only signer/address coverage and finalized SOL balances - NO SPENDING
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          node --check qa/admin-sweep-key-utils.cjs
+          node --check qa/admin-sweep-preview-readonly.cjs
+          node qa/admin-sweep-preview-readonly.cjs
+      - name: Preserve public-only preflight facts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: admin-recovery-read-only-preview
+          path: ${{ github.workspace }}/sweep-evidence/public-preview.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  recover-mainnet:
+    needs: preview
+    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.approval == 'RECOVER_AVAILABLE_VERIFIED_WALLETS' || inputs.approval == 'RECOVER_ALL_27_VERIFIED_WALLETS') && github.run_attempt == 1 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      CI: 'true'
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'false'
+      SWEEP_LIVE_APPROVAL: ${{ inputs.approval }}
+      CONFIRM_ADMIN_PUBLIC_ADDRESS: ${{ inputs.confirm_admin_address }}
+      MAX_ADMIN_RENT_AND_FEES_SOL: ${{ inputs.max_admin_rent_and_fees_sol }}
+      SWEEP_EVIDENCE_DIR: ${{ github.workspace }}/sweep-evidence
+      TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
+      QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+      SWEEP_FUNDER_KEY: ${{ secrets.SWEEP_FUNDER_KEY }}
+      SWEEP_WALLETS_JSON: ${{ secrets.SWEEP_WALLETS_JSON }}
+      ADMIN_WALLET_PRIVATE_KEY: ${{ secrets.ADMIN_WALLET_PRIVATE_KEY }}
+      ADMIN_WALLET_KEYPAIR_JSON: ${{ secrets.ADMIN_WALLET_KEYPAIR_JSON }}
+      ADMIN_WALLET_KEYPAIR: ${{ secrets.ADMIN_WALLET_KEYPAIR }}
+      ADMIN_KEYPAIR_JSON: ${{ secrets.ADMIN_KEYPAIR_JSON }}
+      ADMIN_KEYPAIR: ${{ secrets.ADMIN_KEYPAIR }}
+      MAIN_WALLET_PRIVATE_KEY: ${{ secrets.MAIN_WALLET_PRIVATE_KEY }}
+      MAIN_WALLET_KEYPAIR_JSON: ${{ secrets.MAIN_WALLET_KEYPAIR_JSON }}
+      MAIN_WALLET_KEYPAIR: ${{ secrets.MAIN_WALLET_KEYPAIR }}
+    steps:
+      - name: Checkout recovery workflow, allowlist and NO-SECRETS source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Checkout frozen integrated production bot custody implementation
+        uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 6e5ae057904472d8f4eced34c64ca4f298cef395
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate pinned source, approval, key presence and syntax BEFORE spending
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$(git -C bot rev-parse HEAD)" = "6e5ae057904472d8f4eced34c64ca4f298cef395"
+          test "$DRY_RUN" = false
+          test "$JITO_ENABLED" = false
+          test -n "${RPC_URL:-}"
+          node --check qa/admin-sweep-production-live.cjs
+          if [ -z "${ADMIN_WALLET_PRIVATE_KEY:-}${ADMIN_WALLET_KEYPAIR_JSON:-}${ADMIN_WALLET_KEYPAIR:-}${ADMIN_KEYPAIR_JSON:-}${ADMIN_KEYPAIR:-}${MAIN_WALLET_PRIVATE_KEY:-}${MAIN_WALLET_KEYPAIR_JSON:-}${MAIN_WALLET_KEYPAIR:-}" ]; then
+            echo "::error::NO ADMIN SIGNER CONFIGURED IN ENV. Add ADMIN_WALLET_PRIVATE_KEY; do not choose QA or SWEEP_FUNDER as the admin."
+            exit 2
+          fi
+          if [ "$CONFIRM_ADMIN_PUBLIC_ADDRESS" = NOT_SET ]; then
+            echo "::error::Full verified ADMIN public address must be typed to approve live recovery."
+            exit 2
+          fi
+          (cd bot/src && npm ci --ignore-scripts --no-audit --no-fund)
+          (cd bot/src && ./node_modules/.bin/tsc --noEmit)
+      - name: REAL MAINNET - transfer owned tokens, close accounts and sweep SOL to signer-verified admin
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only \
+            qa/admin-sweep-production-live.cjs --live
+      - name: Preserve public receipts and custody journals - NO PRIVATE KEYS
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: admin-recovery-live-custody-receipts
+          path: |
+            ${{ github.workspace }}/sweep-evidence/public-recovery-result.json
+            ${{ github.workspace }}/sweep-evidence/custody-journal/*.json
+          if-no-files-found: warn
+          retention-days: 30
