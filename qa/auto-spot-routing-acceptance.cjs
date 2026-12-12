@@ -452,6 +452,102 @@ async function quoteMatrix(){
   if(!results.passed)throw Error('ROUTE_MATRIX_JUPITER_EXECUTABLE_ORDER_COVERAGE_INSUFFICIENT');
 }
 
+/**
+ * Twenty seconds of mainnet route-selection under real quote latency.
+ * Alternate independent buy and sell INTENTS, not offsetting on-chain trades.
+ * No signer, token transfer, transaction submission, or wallet modification.
+ */
+async function runTwentySecondRouteSession(){
+  if(!process.env.RPC_URL?.startsWith('https://'))throw Error('RPC_URL_REQUIRED_20S');
+  const {Connection,Keypair,PublicKey}=requireBot('@solana/web3.js');
+  const {Raydium}=requireBot('@raydium-io/raydium-sdk-v2');
+  const BN=requireBot('bn.js');
+  const {quoteCpmmExactInput}=require('../bot/src/RaydiumSwap.ts');
+  const {assertSpotVenueDispatch:bind}=require('../bot/src/spotVenueIntent.ts');
+  const conn=new Connection(process.env.RPC_URL,{
+    commitment:'confirmed',disableRetryOnRateLimit:true});
+  const account=await ownedToken(conn,PublicKey);
+  const readOnlyIdentity=Keypair.generate(); // never signs or broadcasts
+  const sdk=await Raydium.load({owner:readOnlyIdentity,connection:conn,
+    cluster:'mainnet',disableFeatureCheck:true,disableLoadToken:true,
+    blockhashCommitment:'confirmed'});
+  const started=tick(),deadline=started+20000;
+  const observations=[],errors=[];
+  let previous=null,switched=0;
+  const buyAmounts=[750000n,1000000n,1500000n];
+  const sellAmounts=[
+    account.units>0n?account.units/4n:10000n,
+    account.units>0n?account.units/2n:20000n,
+    account.units>0n?account.units*3n/4n:30000n,
+  ];
+  const initialSellUnits=account.units.toString();
+  let attempted=0;
+  while(tick()<deadline){
+    const ordinal=attempted++;
+    const buy=ordinal%2===0;
+    const units=buy?buyAmounts[Math.floor(ordinal/2)%3]:
+      sellAmounts[Math.floor(ordinal/2)%3];
+    if(units<=0n)throw Error('TWENTY_SECOND_UNQUOTABLE_SELL_AMOUNT');
+    const inputMint=buy?SOL:RAY,outputMint=buy?RAY:SOL;
+    const direction=buy?'buy':'sell';
+    const began=tick();
+    try{
+      const selected=await quoteBoth({conn,key:readOnlyIdentity,sdk,BN,
+        quoteCpmmExactInput,amount:units,inputMint,outputMint});
+      const intent={inputMint,outputMint,inputAmountBaseUnits:units.toString(),owner:OWNER};
+      if(selected.decision.chosen==='raydium-direct'){
+        bind('raydium-direct',intent,{kind:'raydium-direct',pool:selected.raydiumPool,
+          poolId:CPMM_POOL,poolType:'CPMM'});
+      }else{
+        bind('jupiter',intent,{kind:'jupiter',order:selected.jupiterOrder});
+      }
+      const change=previous!==null && previous!==selected.decision.chosen;
+      if(change)switched++;
+      previous=selected.decision.chosen;
+      const event={attempt:ordinal+1,startedMs:elapsed(started),
+        direction,amountBaseUnits:units.toString(),
+        selected:selected.decision.chosen,switched:change,
+        compared: selected.decision.compared,
+        raydiumEligible:Boolean(selected.raydiumPool),
+        jupiterOrderReviewed:Boolean(selected.jupiterOrder),
+        quoteAndDecisionMs:selected.routeMs,cycleMs:elapsed(began),
+        adapterBound:true};
+      observations.push(event);log('TWENTY_SECOND_ROUTE_DECISION',event);
+    }catch(e){
+      const entry={attempt:ordinal+1,direction,atMs:elapsed(started),
+        reason:safe(e)};
+      errors.push(entry);log('TWENTY_SECOND_ROUTE_ERROR',entry);
+    }
+    const remaining=deadline-tick();
+    // An API key is optional. Allow space between Jupiter /order calls
+    // so a burst of quotes is not mistaken for a failed router.
+    if(remaining>0)await sleep(Math.min(remaining,process.env.JUPITER_API_KEY?1200:2300));
+  }
+  const latencies=observations.map(x=>x.quoteAndDecisionMs).sort((a,b)=>a-b);
+  const p=q=>latencies.length?latencies[Math.min(latencies.length-1,
+    Math.max(0,Math.ceil(latencies.length*q)-1))]:null;
+  const summary={configuredDurationMs:20000,
+    elapsedMs:elapsed(started),intentsAttempted:attempted,
+    decisionsMade:observations.length,failedDecisions:errors.length,
+    buys:observations.filter(x=>x.direction==='buy').length,
+    sells:observations.filter(x=>x.direction==='sell').length,
+    chosenJupiter:observations.filter(x=>x.selected==='jupiter').length,
+    chosenRaydium:observations.filter(x=>x.selected==='raydium-direct').length,
+    venueSwitches:switched,
+    simultaneousValidQuotes:observations.filter(x=>x.compared).length,
+    confirmedCorrectAdapter:observations.filter(x=>x.adapterBound).length,
+    quoteAndDecisionP50Ms:p(.50),quoteAndDecisionP95Ms:p(.95),
+    quoteAndDecisionMaxMs:p(1),
+    initialOwnedRayBaseUnits:initialSellUnits,
+    actualTradingSession:false,onchainTrades:0,realSolSpent:0,
+    originalTradingWorkerIntegrated:false,
+    noSingleVenuePinning: true};
+  results.twentySecondSession={summary,observations,errors};
+  log('TWENTY_SECOND_ROUTING_EVALUATION',summary);
+  results.passed=observations.length>=4 && errors.length===0;
+  if(!results.passed)throw Error('TWENTY_SECOND_ROUTING_ACCEPTANCE_FAILED');
+}
+
 async function liveTrade(){
   if(process.env.GITHUB_ACTIONS!=='true'||process.env.GITHUB_EVENT_NAME!=='workflow_dispatch'||
      process.env.GITHUB_RUN_ATTEMPT!=='1'||
@@ -532,6 +628,7 @@ async function liveTrade(){
     if(process.argv[2]==='--self-test')await selfTest();
     else if(process.argv[2]==='--preflight')await preflight();
     else if(process.argv[2]==='--matrix')await quoteMatrix();
+    else if(process.argv[2]==='--20s')await runTwentySecondRouteSession();
     else if(process.argv[2]==='--live')await liveTrade();
     else throw Error('ARGUMENT_MUST_BE_--self-test_OR_--live');
   }catch(e){results.passed=false;results.error=safe(e);console.error('AUTO_SPOT_QA_FAILED '+safe(e));process.exitCode=1;}
