@@ -346,7 +346,13 @@ async function orderLane(conn,key,intent,{preflightOnly=false}={}){
         throw Error('ORDER_UNAUTHORIZED_TOKEN_ACCOUNT_CREATE');
     }
   }
-  if(orderPriceMicroLamports*orderComputeLimit/1000000n > MAX_PRIORITY_FEE)
+  const orderPriorityEstimate=orderPriceMicroLamports*orderComputeLimit/1000000n;
+  event('ORDER_FEE_BUDGET',{leg:intent.leg,router:raw.router,
+    computeUnitLimit:orderComputeLimit.toString(),
+    computePriceMicroLamports:orderPriceMicroLamports.toString(),
+    predictedPriorityLamports:orderPriorityEstimate.toString(),
+    configuredFeeCapLamports:MAX_PRIORITY_FEE.toString()});
+  if(orderPriorityEstimate > MAX_PRIORITY_FEE)
     throw Error('ORDER_PRIORITY_FEE_EXCEEDS_CAP');
   if(raw.router==='metis'&&payer===OWNER){
     // Reuse audited signer-side instruction allowlist from the bot.
