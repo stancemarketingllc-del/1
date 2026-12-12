@@ -46,7 +46,7 @@ async function main(){
  if(![0.05,0.15,0.30,0.50].includes(maximumSol))
   throw Error('APPROVED_FEE_BUDGET_NOT_RECOGNIZED');
  const secrets=signerInventory();
- if(!secrets.admin)throw Error('ADMIN_WALLET_PRIVATE_KEY_MISSING_IN_ENV');
+ if(!secrets.admin)throw Error('QA_WALLET_BACKUP_JSON_SESSION_ADMIN_MISSING_IN_ENV');
  const admin=Keypair.fromSecretKey(Uint8Array.from(secrets.admin.secret));
  adminAddress=admin.publicKey.toBase58();
  if(adminAddress!==expected)throw Error('ADMIN_SIGNER_DOES_NOT_MATCH_TYPED_DESTINATION_NO_SEND');
@@ -153,12 +153,14 @@ async function main(){
  phase='verified_complete';
  write({plan,sendStarted:true,adminAfterLamports:adminAfter,
   signatures:journal.map(x=>({signature:x.signature,state:x.state,payer:x.payer})),
-  readyForTwoLaps:missing.length===0,
+  readyForTwoLaps:adminAfter>=40_000_000,
+  completeHistoricalConsolidation:missing.length===0,
   incompleteDueToMissingKeys:missing.length>0});
  console.log('ADMIN_SWEEP_LIVE_RECOVERY_SUCCESS '+JSON.stringify({
   admin:adminAddress,sourceWalletsRecovered:verified.length,
   adminAfterLamports:adminAfter,remainingUncoveredKeys:missing.length,
-  verifiedJournalReceipts:journal.length,readyForTwoLaps:missing.length===0}));
+  verifiedJournalReceipts:journal.length,readyForTwoLaps:adminAfter>=40_000_000,
+  allHistoricSourceKeysPresent:missing.length===0}));
 }
 main().catch(e=>{
  phase='stopped_for_review';
