@@ -43,7 +43,7 @@ jobs:
             if(genesis!=='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d')
               throw Error('WRONG_NETWORK');
             const deposits=[];
-            for(const row of history.slice().reverse()){
+            for(const row of []){ // earlier historical receipt fetched explicitly below
               if(row.err)continue;
               const tx=await rpc('getTransaction',[row.signature,{
                 encoding:'jsonParsed',commitment:'finalized',maxSupportedTransactionVersion:0
