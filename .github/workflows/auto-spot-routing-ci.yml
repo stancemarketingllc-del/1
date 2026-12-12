@@ -70,6 +70,17 @@ jobs:
           node -r ./bot/src/node_modules/ts-node/register/transpile-only \
             qa/auto-spot-routing-acceptance.cjs --preflight
           echo 'MAINNET_DIRECT_AND_JUPITER_QUOTE_READONLY_PASS_NO_BROADCAST'
+      - name: Six independent mainnet buy/sell quote scenarios and 1000 automatic route decisions - NO BROADCAST
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${RPC_URL:-}" || { echo 'EXISTING_ENV_RPC_URL_NOT_AVAILABLE'; exit 2; }
+          echo "::add-mask::$RPC_URL"
+          if [[ -n "${JUPITER_API_KEY:-}" ]]; then echo "::add-mask::$JUPITER_API_KEY"; fi
+          export QA_PUBLIC_REPORT_PATH="$GITHUB_WORKSPACE/reports/auto-spot-matrix-report.json"
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only \
+            qa/auto-spot-routing-acceptance.cjs --matrix
+          echo 'ACTUAL_BOT_SPOT_ROUTING_MATRIX_DONE_NO_REAL_TRADES'
       - name: Upload selector evidence without private keys
         if: always()
         uses: actions/upload-artifact@v4
