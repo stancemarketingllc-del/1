@@ -49,6 +49,35 @@ async function run(){
  const available=live.filter(x=>x.hasKey&&x.address!==walletAdmin);
  const totalWalletSol=live.filter(x=>x.group!=='exclude_platform_fee_wallet')
    .reduce((v,x)=>v+x.lamports,0);
+ const tokenPrograms=[
+  ['SPL','TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'],
+  ['Token2022','TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb']
+ ];
+ const sourceTokenHealth=[];
+ for(const address of knownSigners.filter(x=>x!==walletAdmin)){
+  for(const [program,programId] of tokenPrograms){
+   const found=await query('getTokenAccountsByOwner',[
+    address,{programId},{commitment:'finalized',encoding:'jsonParsed'}
+   ]);
+   for(const item of found.value||[]){
+    const info=item.account?.data?.parsed?.info;
+    if(!info)throw Error('CANNOT_PARSE_SOURCE_TOKEN_ACCOUNT');
+    const mint=info.mint;
+    const mintInfo=await query('getAccountInfo',[mint,{
+     encoding:'jsonParsed',commitment:'finalized'
+    }]);
+    const frozen=String(info.state||'').toLowerCase()==='frozen';
+    const freezeAuthority=mintInfo.value?.data?.parsed?.info?.freezeAuthority??null;
+    sourceTokenHealth.push({
+     sourceWallet:address,tokenAccount:item.pubkey,mint,program,
+     state:info.state||'unknown',frozen,rawAmount:info.tokenAmount?.amount,
+     freezeAuthority,canThawWithAdminOrSource:!!freezeAuthority&&
+      (freezeAuthority===walletAdmin||freezeAuthority===address)
+    });
+   }
+  }
+ }
+ const frozenSources=[...new Set(sourceTokenHealth.filter(x=>x.frozen&&x.rawAmount!=='0').map(x=>x.sourceWallet))];
  const report={
   schemaVersion:1,checkedAt:new Date().toISOString(),chain:'solana-mainnet-beta',
   scannedPublicAddresses:live.length,previouslyActiveWallets:active.length,
@@ -56,12 +85,13 @@ async function run(){
   adminSecretNames:signers.adminNames,adminSol:adminLamports===null?null:adminLamports/1e9,
   adminIsQaSession,adminAppearsInAuditedScope:!!walletAdmin&&known.has(walletAdmin),
   availableSourceAddresses:available.map(x=>x.address),availableSourceCount:available.length,
+  availableSourceTokenHealth:sourceTokenHealth,frozenNonzeroSourceWallets:frozenSources,
   knownSourceBalanceSol:available.reduce((v,x)=>v+x.lamports,0)/1e9,
   missingActiveSourceKeyAddresses:missing,missingActiveSourceKeyCount:missing.length,
   unknownSourceKeyAddresses:unknown,
   historicalWalletSolExcludingFee:totalWalletSol/1e9,
-  readyForAvailableSweep:adminIsQaSession&&adminLamports>=30_000_000&&available.length>0&&unknown.length===0,
-  readyForCompleteSweep:adminIsQaSession&&adminLamports>=30_000_000&&available.length>0&&missing.length===0&&unknown.length===0,
+  readyForAvailableSweep:adminIsQaSession&&adminLamports>=30_000_000&&available.length>0&&unknown.length===0&&frozenSources.length===0,
+  readyForCompleteSweep:adminIsQaSession&&adminLamports>=30_000_000&&available.length>0&&missing.length===0&&unknown.length===0&&frozenSources.length===0,
   warning:'Incomplete sweeps leave nonzero funds or token rent at addresses without a source signer. All live transfers require a separate owner approval.',
   privateKeysLogged:false,signedTransactions:0,broadcasts:0
  };
