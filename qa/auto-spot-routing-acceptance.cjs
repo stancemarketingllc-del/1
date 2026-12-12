@@ -173,11 +173,33 @@ async function quoteBoth({conn,key,sdk,BN,quoteCpmmExactInput,amount,inputMint,o
     if(order.router!=='metis'||order.inputMint!==inputMint||
        order.outputMint!==outputMint)
        throw Error('JUPITER_ROUTER_OR_MINT_UNSUPPORTED');
-    jupiterOrder=order;
-    quotes.push({venue:'jupiter',inputMint,outputMint,
-      inputAmountBaseUnits:amount.toString(),
-      expectedOutputBaseUnits:order.expectedOutputAmountBaseUnits,
-      estimatedNativeFeeLamports:'55000',observedAtMs:Date.now()});
+    const {reviewStandaloneJupiterInstructions}=require('../bot/src/jupiterInstructionPolicy.ts');
+    const reviewStart=tick();
+    try{
+      // Score only a transaction the actual signer-side instruction policy
+      // can accept. The upstream 50k lamport priority value is a MAX CAP,
+      // not the actual fee included in the returned transaction.
+      const review=await reviewStandaloneJupiterInstructions(order,conn);
+      const actualPriority=BigInt(review.maxPriorityFeeLamports);
+      const estimatedFee=actualPriority+5000n; // one signature
+      if(estimatedFee>200000n)throw Error('JUPITER_FEE_EXCEEDS_ROUTE_BUDGET');
+      jupiterOrder=order;
+      quotes.push({venue:'jupiter',inputMint,outputMint,
+        inputAmountBaseUnits:amount.toString(),
+        expectedOutputBaseUnits:order.expectedOutputAmountBaseUnits,
+        estimatedNativeFeeLamports:estimatedFee.toString(),observedAtMs:Date.now()});
+      log('JUPITER_PREPARED_ORDER_REVIEW_PASS',{
+        direction:inputMint===SOL?'buy':'sell',
+        instructionCount:review.instructionCount,
+        priorityFeeLamports:actualPriority.toString(),
+        estimatedNativeFeeLamports:estimatedFee.toString(),
+        policyReviewMs:elapsed(reviewStart),
+      });
+    }catch(e){
+      log('JUPITER_PREPARED_ORDER_UNUSABLE',{
+        direction:inputMint===SOL?'buy':'sell',
+        reason:safe(e),policyReviewMs:elapsed(reviewStart)});
+    }
   }
   if(direct.status==='rejected'||jupiter.status==='rejected'){
     log('ROUTE_UNAVAILABLE_USE_VALID_ALTERNATIVE',{
