@@ -2,7 +2,7 @@ name: LIVE - Automatic Raydium vs Jupiter Spot Routing (ONE CLICK)
 # User-triggered, bounded mainnet spot acceptance only. The workflow uses real
 # bot QA source adapters and deterministic selector; it NEVER starts legacy
 # maker/holder/volume strategies or deploys the bot.
-# First manual run only. Reruns or further manual invocations cannot spend.
+# This manual acceptance is limited to workflow run #3 after prior #2 completed and settled.\n# Only one capped authorized buy and a closing sell; no volume or holder loops.
 on:
   workflow_dispatch:
 
@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   authorized-spot-route-roundtrip:
-    if: ${{ github.event_name == 'workflow_dispatch' && github.run_number == 2 && github.run_attempt == 1 }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.run_number == 3 && github.run_attempt == 1 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment:
@@ -51,7 +51,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$GITHUB_RUN_NUMBER" = 2
+          test "$GITHUB_RUN_NUMBER" = 3
           test "$GITHUB_RUN_ATTEMPT" = 1
           test "$(git -C bot rev-parse HEAD)" = "$QA_BOT_SHA"
           node --check qa/auto-spot-routing-acceptance.cjs
