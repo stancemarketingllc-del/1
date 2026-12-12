@@ -249,8 +249,12 @@ async function orderLane(conn,key,intent,{preflightOnly=false}={}){
   const query=new URLSearchParams({
     inputMint:intent.inputMint,outputMint:intent.outputMint,
     amount:intent.inputAmountBaseUnits,taker:OWNER,
+    // Jupiter API V2: maxCap bounds the priority fee while maintaining the
+    // existing 50,000-lamport instruction-policy cap as a second guard.
+    priorityFeeLamports:'30000',broadcastFeeType:'maxCap',
   });
-  // NO exclusions/optional router params: allow all Jupiter engines to compete.
+  // All routers remain eligible, though a fee override can change routing
+  // and selects Jupiter's 'manual' transaction-building mode.
   const raw=await requestJson('https://api.jup.ag/swap/v2/order?'+query);
   assertSpotIntent(raw,intent);
   if(!['metis','jupiterz','dflow','okx'].includes(raw.router))
