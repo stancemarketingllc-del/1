@@ -29,7 +29,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 2f5a1acd1b5aa52d87bf4c2ef7fa06de6c1e5ab4
+          ref: 68dc422b1e132d53b593da7a1cba58258ef04666
           path: bot
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -61,7 +61,7 @@ jobs:
       - name: Run new unit tests for automatic execution adapter binding
         working-directory: bot
         run: |
-          ./node_modules/.bin/jest --config jest.config.js --runInBand --testPathPattern=authorized-auto-spot --verbose
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --testPathPattern='authorized-auto-spot|spot-forward-routes' --verbose
           echo 'AUTHORIZED_AUTO_SPOT_REGRESSION_PASS'
       - name: Verify the ACTUAL integrated auto spot planner on fresh mainnet buy and sell quotes
         shell: bash
