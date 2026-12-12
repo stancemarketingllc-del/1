@@ -1,0 +1,123 @@
+name: Identify configured admin signer and wallet source secrets — READ ONLY
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/identify-admin-wallet-env-readonly.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  identify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    environment: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      SECRET_0: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+      SECRET_1: ${{ secrets.SWEEP_FUNDER_KEY }}
+      SECRET_2: ${{ secrets.SWEEP_FUNDER_PRIVATE_KEY }}
+      SECRET_3: ${{ secrets.ADMIN_WALLET_PRIVATE_KEY }}
+      SECRET_4: ${{ secrets.ADMIN_WALLET_KEYPAIR }}
+      SECRET_5: ${{ secrets.ADMIN_WALLET_KEYPAIR_JSON }}
+      SECRET_6: ${{ secrets.ADMIN_KEYPAIR }}
+      SECRET_7: ${{ secrets.ADMIN_KEYPAIR_JSON }}
+      SECRET_8: ${{ secrets.MAIN_WALLET_PRIVATE_KEY }}
+      SECRET_9: ${{ secrets.MAIN_WALLET_KEYPAIR }}
+      SECRET_10: ${{ secrets.MAIN_WALLET_KEYPAIR_JSON }}
+      SECRET_11: ${{ secrets.BOT_ADMIN_KEYPAIR_JSON }}
+      SECRET_12: ${{ secrets.BOT_ADMIN_PRIVATE_KEY }}
+      SECRET_13: ${{ secrets.MAINNET_WALLET_KEYPAIR }}
+      SECRET_14: ${{ secrets.WALLET_KEYPAIR }}
+      SECRET_15: ${{ secrets.WALLET_KEYPAIR_JSON }}
+      SECRET_16: ${{ secrets.WALLET_BACKUP_JSON }}
+      SECRET_17: ${{ secrets.SOLANA_KEYPAIR_JSON }}
+      SECRET_18: ${{ secrets.SOLANA_PRIVATE_KEY }}
+      SECRET_19: ${{ secrets.SOLANA_KEYPAIR }}
+      SECRET_20: ${{ secrets.PRIVATE_KEY }}
+      SECRET_21: ${{ secrets.OWNER_KEYPAIR }}
+      SECRET_22: ${{ secrets.OWNER_PRIVATE_KEY }}
+      SECRET_23: ${{ secrets.PAYER_KEYPAIR_JSON }}
+      SECRET_24: ${{ secrets.SWEEP_WALLETS_JSON }}
+      SECRET_25: ${{ secrets.TRADING_WALLETS_JSON }}
+      SECRET_26: ${{ secrets.WALLET_KEYS_JSON }}
+      SECRET_27: ${{ secrets.FUNDED_WALLET_KEYPAIR }}
+      SECRET_28: ${{ secrets.VOLUME_BOT_ADMIN_KEYPAIR }}
+      SECRET_29: ${{ secrets.ADMIN_SECRET_KEY }}
+      SECRET_30: ${{ secrets.SOLANA_ADMIN_KEYPAIR }}
+      SECRET_31: ${{ secrets.SWEEP_DESTINATION }}
+      SECRET_32: ${{ secrets.ADMIN_WALLET_ADDRESS }}
+      SECRET_33: ${{ secrets.ADMIN_PUBLIC_KEY }}
+      SECRET_34: ${{ secrets.MAIN_WALLET_ADDRESS }}
+      SECRET_35: ${{ secrets.ADMIN_WALLET_SECRET_JSON }}
+      SECRET_36: ${{ secrets.TEST_WALLET_KEYPAIR }}
+      SECRET_37: ${{ secrets.QA_WALLET_KEYPAIR }}
+      SECRET_38: ${{ secrets.QA_WALLET_PRIVATE_KEY }}
+      SECRET_39: ${{ secrets.ADMIN_KEY }}
+      SECRET_40: ${{ secrets.WALLET_PRIVATE_KEY }}
+      SECRET_41: ${{ secrets.WALLET_SECRET_KEY }}
+      SECRET_42: ${{ secrets.PAYER_PRIVATE_KEY }}
+      SECRET_43: ${{ secrets.MAINNET_WALLET_PRIVATE_KEY }}
+    steps:
+      - name: Derive public addresses from ENV signers and query balance; no transactions
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          'use strict';
+          const crypto=require('node:crypto');
+          const alphabet='123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+          const checked=["QA_WALLET_BACKUP_JSON","SWEEP_FUNDER_KEY","SWEEP_FUNDER_PRIVATE_KEY","ADMIN_WALLET_PRIVATE_KEY","ADMIN_WALLET_KEYPAIR","ADMIN_WALLET_KEYPAIR_JSON","ADMIN_KEYPAIR","ADMIN_KEYPAIR_JSON","MAIN_WALLET_PRIVATE_KEY","MAIN_WALLET_KEYPAIR","MAIN_WALLET_KEYPAIR_JSON","BOT_ADMIN_KEYPAIR_JSON","BOT_ADMIN_PRIVATE_KEY","MAINNET_WALLET_KEYPAIR","WALLET_KEYPAIR","WALLET_KEYPAIR_JSON","WALLET_BACKUP_JSON","SOLANA_KEYPAIR_JSON","SOLANA_PRIVATE_KEY","SOLANA_KEYPAIR","PRIVATE_KEY","OWNER_KEYPAIR","OWNER_PRIVATE_KEY","PAYER_KEYPAIR_JSON","SWEEP_WALLETS_JSON","TRADING_WALLETS_JSON","WALLET_KEYS_JSON","FUNDED_WALLET_KEYPAIR","VOLUME_BOT_ADMIN_KEYPAIR","ADMIN_SECRET_KEY","SOLANA_ADMIN_KEYPAIR","SWEEP_DESTINATION","ADMIN_WALLET_ADDRESS","ADMIN_PUBLIC_KEY","MAIN_WALLET_ADDRESS","ADMIN_WALLET_SECRET_JSON","TEST_WALLET_KEYPAIR","QA_WALLET_KEYPAIR","QA_WALLET_PRIVATE_KEY","ADMIN_KEY","WALLET_PRIVATE_KEY","WALLET_SECRET_KEY","PAYER_PRIVATE_KEY","MAINNET_WALLET_PRIVATE_KEY"];
+          const candidate=["QA_WALLET_BACKUP_JSON","SWEEP_FUNDER_KEY","SWEEP_FUNDER_PRIVATE_KEY","ADMIN_WALLET_PRIVATE_KEY","ADMIN_WALLET_KEYPAIR","ADMIN_WALLET_KEYPAIR_JSON","ADMIN_KEYPAIR","ADMIN_KEYPAIR_JSON","MAIN_WALLET_PRIVATE_KEY","MAIN_WALLET_KEYPAIR","MAIN_WALLET_KEYPAIR_JSON","BOT_ADMIN_KEYPAIR_JSON","BOT_ADMIN_PRIVATE_KEY","MAINNET_WALLET_KEYPAIR","WALLET_KEYPAIR","WALLET_KEYPAIR_JSON","WALLET_BACKUP_JSON","SOLANA_KEYPAIR_JSON","SOLANA_PRIVATE_KEY","SOLANA_KEYPAIR","PRIVATE_KEY","OWNER_KEYPAIR","OWNER_PRIVATE_KEY","PAYER_KEYPAIR_JSON","FUNDED_WALLET_KEYPAIR","VOLUME_BOT_ADMIN_KEYPAIR","ADMIN_SECRET_KEY","SOLANA_ADMIN_KEYPAIR","ADMIN_WALLET_SECRET_JSON","TEST_WALLET_KEYPAIR","QA_WALLET_KEYPAIR","QA_WALLET_PRIVATE_KEY","ADMIN_KEY","WALLET_PRIVATE_KEY","WALLET_SECRET_KEY","PAYER_PRIVATE_KEY","MAINNET_WALLET_PRIVATE_KEY"];
+          function decode58(s){
+           if(typeof s!=='string'||!/^[1-9A-HJ-NP-Za-km-z]+$/.test(s))throw Error('bad58');
+           let n=0n;for(const c of s)n=n*58n+BigInt(alphabet.indexOf(c));
+           let h=n.toString(16);if(h.length%2)h='0'+h;
+           const z=(s.match(/^1+/)||[''])[0].length;
+           return Buffer.concat([Buffer.alloc(z),n===0n?Buffer.alloc(0):Buffer.from(h,'hex')]);
+          }
+          function encode58(b){let n=BigInt('0x'+Buffer.from(b).toString('hex'));let s='';while(n){s=alphabet[Number(n%58n)]+s;n/=58n};let z=0;while(z<b.length&&b[z]===0)z++;return '1'.repeat(z)+s;}
+          function parseKey(raw){
+           let value=raw.trim();
+           if(value[0]==='['||value[0]==='{'||value[0]==='"'){
+            const v=JSON.parse(value);
+            value=Array.isArray(v)?v:typeof v==='string'?v:
+              (v.secretKey??v.privateKey??v.keypair??v.key??v.data??v);
+           }
+           let key;
+           if(Array.isArray(value))key=Buffer.from(value);
+           else if(typeof value==='string')key=decode58(value);
+           else throw Error('format');
+           if(key.length!==32&&key.length!==64)throw Error('size');
+           const privateDer=Buffer.concat([Buffer.from('302e020100300506032b657004220420','hex'),key.subarray(0,32)]);
+           const pk=crypto.createPublicKey(crypto.createPrivateKey({key:privateDer,format:'der',type:'pkcs8'})).export({format:'der',type:'spki'}).subarray(-32);
+           if(key.length===64&&!pk.equals(key.subarray(32)))throw Error('mismatch');
+           key.fill(0);
+           return encode58(pk);
+          }
+          async function main(){
+           const fields=checked.map((name,i)=>({name,value:process.env['SECRET_'+i]||''})).filter(x=>x.value);
+           const records=[];
+           for(const f of fields){
+            if(candidate.includes(f.name)){let address=null,valid=false;
+             try{address=parseKey(f.value);valid=true}catch{}
+             records.push({secretName:f.name,validSigner:valid,address});
+            }else{
+             const isAddress=/(ADDRESS|PUBLIC_KEY|SWEEP_DESTINATION)/.test(f.name);
+             records.push({secretName:f.name,validSigner:false,publicAddress:isAddress&&/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(f.value)?f.value:null,kind:isAddress?'public-address':'wallet-collection'});
+            }
+           }
+           const normalized=[...new Set(records.map(x=>x.address||x.publicAddress).filter(Boolean))];
+           let balances=[];
+           const url=process.env.RPC_URL;
+           if(url&&/^https:\/\//.test(url)&&normalized.length){
+            let id=0;const rpc=async(method,params)=>{const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:++id,method,params}),signal:AbortSignal.timeout(20000)});const j=await r.json();if(!r.ok||j.error)throw Error('RPC_QUERY_FAILED');return j.result;};
+            const genesis=await rpc('getGenesisHash',[]);
+            if(genesis!=='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d')throw Error('WRONG_MAINNET');
+            const result=await rpc('getMultipleAccounts',[normalized,{commitment:'finalized',encoding:'base64'}]);
+            balances=normalized.map((address,i)=>({address,sol:(result.value[i]?.lamports||0)/1e9,lamports:result.value[i]?.lamports||0}));
+           }
+           console.log('ADMIN_SIGNER_ENV_PUBLIC_INVENTORY '+JSON.stringify({at:new Date().toISOString(),checkedNames:checked.length,present:records,balances,readOnly:true,noKeyMaterialLogged:true,transactionsSent:0}));
+          }
+          main().catch(e=>{console.error('ADMIN_ENV_PROBE_FAILED '+String(e.message));process.exitCode=1});
+          
+          NODE
