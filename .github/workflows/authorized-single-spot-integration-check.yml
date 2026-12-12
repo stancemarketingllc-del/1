@@ -29,7 +29,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: 4ca0766b6b94f6f4013ff8cbc7f71a622e2f659a
+          ref: 2f5a1acd1b5aa52d87bf4c2ef7fa06de6c1e5ab4
           path: bot
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -48,6 +48,16 @@ jobs:
           (cd bot/src && ./node_modules/.bin/tsc --noEmit)
           (cd bot && ./node_modules/.bin/tsc --noEmit)
           echo 'AUTO_SPOT_BOT_AND_APP_TYPECHECK_PASS'
+      - name: Verify forward-spot source is tied to all three execution adapters
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -Fq "prepareForwardSpotPlan" bot/src/authorizedSpotCli.ts
+          grep -Fq "prepareForwardOrder" bot/src/authorizedSpotForward.ts
+          grep -Fq "prepareForwardBuild" bot/src/authorizedSpotForward.ts
+          grep -Fq "executeAuthorizedAutoSpot" bot/src/authorizedSpotForward.ts
+          grep -Fq "executeForwardJupiter" bot/src/authorizedSpotForward.ts
+          echo 'FORWARD_THREE_WAY_SPOT_WIRING_PRESENT'
       - name: Run new unit tests for automatic execution adapter binding
         working-directory: bot
         run: |
