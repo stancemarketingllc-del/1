@@ -66,6 +66,28 @@ jobs:
               catch(e){funders.push({address,error:String(e.message)});continue}
               funders.push({address,lamports:b.value,sol:b.value/1e9,slot:b.context.slot});
             }
+            // Earlier Dec 10 funding reference predates the recent history window.
+            const earliest='4DrUY7sjPAmFnxu1xpyrp5pzU4rmUFFs19Wq43BLVNVZGP32sTMtDAHZhG7WStz5yXRtBhVc83NxQ6iQDxJnKTVB';
+            const firstTx=await rpc('getTransaction',[earliest,{
+              encoding:'jsonParsed',commitment:'finalized',maxSupportedTransactionVersion:0
+            }]);
+            let originalFunders=[];
+            if(firstTx){
+              const instructions=[...(firstTx.transaction.message.instructions||[]),
+                ...(firstTx.meta?.innerInstructions||[]).flatMap(x=>x.instructions||[])];
+              originalFunders=instructions.filter(x=>x.program==='system'&&
+                x.parsed?.type==='transfer'&&x.parsed?.info?.destination===wallet)
+                .map(x=>({source:x.parsed.info.source,lamports:Number(x.parsed.info.lamports)}));
+              for(const item of originalFunders){
+                const b=await rpc('getBalance',[item.source,{commitment:'finalized'}]);
+                item.currentSourceLamports=b.value;
+                item.currentSourceSol=b.value/1e9;
+              }
+            }
+            console.log('QA_EARLY_FUNDING_SOURCE_READONLY '+JSON.stringify({
+              signature:earliest,transactionFound:!!firstTx,originalFunders,
+              slot:firstTx?.slot||null
+            }));
             console.log('QA_TEST_WALLET_FUNDING_TRACE_READONLY '+JSON.stringify({
               qaWallet:wallet,qaWalletSol:current.value/1e9,
               examinedSignatures:history.length,recordedIncomingTransfers:deposits,
