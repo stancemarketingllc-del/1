@@ -1,0 +1,491 @@
+'use strict';
+/**
+ * Manual, independently authorized Solana mainnet acceptance: ONE bounded
+ * spot purchase per GitHub Actions invocation, NOT scheduled volume trading.
+ *
+ * Lanes:
+ *   order-auto         Unrestricted Jupiter Order (4 routers compete).
+ *   order-metis        Order, proceed only if the winning route is Metis.
+ *   order-jupiterz     Order, proceed only if JupiterZ actually wins.
+ *   order-dflow        Order, proceed only if DFlow actually wins.
+ *   order-okx          Order, proceed only if OKX actually wins.
+ *   build-rpc          Jupiter Build (Metis) and real one-shot RPC send.
+ *   build-jito-route   Build with forJitoBundle=true, REAL RPC send;
+ *                      does NOT claim a Jito BUNDLE was submitted.
+ *
+ * A router not selected by /order is an honest NOT_SELECTED_NO_SPEND,
+ * never a passing funded proof. A successful quote/simulation is not a
+ * finalized trade. We never substitute a route or replay a signed tx.
+ */
+const fs=require('node:fs');
+const path=require('node:path');
+const crypto=require('node:crypto');
+const {createRequire}=require('node:module');
+const botRequire=createRequire(path.resolve(__dirname,'../bot/src/package.json'));
+const {Connection,Keypair,PublicKey,VersionedTransaction,TransactionInstruction,
+  TransactionMessage,ComputeBudgetProgram,AddressLookupTableAccount,
+  SystemProgram}=botRequire('@solana/web3.js');
+const bs58=botRequire('bs58');
+const SOL='So11111111111111111111111111111111111111112';
+const USDC='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+const OWNER='J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb';
+const METIS='JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4';
+const JUPITERZ_V2='fd3nMFYTQjX1yr5ER8u7tPdHJB7qt8RpDpNtLQX2Br5';
+const JUPITERZ_LEGACY='2En5Y11SEAGLNmEezTuRUCwTyzyNReHaMbSnS5gjGsL1';
+const DFLOW='DF1ow4tspfHX9JwWJsAb9epbkA8hmpSEAtxXy1V27QBH';
+const OKX='proVF4pMXVaYqmy4NjniPh4pqKNfMmsihgd4wdkCX3u';
+const INPUT=1000000n; // Hard cap: exactly 0.001 SOL spent for input.
+const MAX_TOTAL_SOL_DEBIT=9000000n; // Includes account rent + all fees.
+const MIN_SOL_RESERVE=5000000n;
+const MAX_PRIORITY_FEE=100000n;
+const ALLOWED=new Set(['order-auto','order-metis','order-jupiterz',
+  'order-dflow','order-okx','build-rpc','build-jito-route']);
+const EXPECTED={
+  'order-metis':'metis','order-jupiterz':'jupiterz',
+  'order-dflow':'dflow','order-okx':'okx',
+};
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const cleanError=e=>String(e && e.message||e)
+  .replace(/https?:\/\/\S+/g,'[endpoint hidden]')
+  .slice(0,175);
+const evidence={
+  version:1,kind:'manual-independent-spot-acceptance',network:'mainnet-beta',
+  lane:process.env.ACCEPTANCE_LANE||'',
+  testedAt:new Date().toISOString(),owner:OWNER,
+  pair:'SOL/USDC',inputLamports:INPUT.toString(),
+  broadcastCount:0,passed:false,reason:'NOT_STARTED',
+  router:null,signature:null,finalizedSlot:null,transactionFeeLamports:null,
+  inputSolDebitLamports:null,receivedUsdcBaseUnits:null,
+};
+function event(label,obj={}){
+  const safe={event:label,...obj};
+  console.log('JUPITER_FUNDED_QA '+JSON.stringify(safe));
+}
+function finish(reason,passed=false){
+  evidence.reason=reason;evidence.passed=passed;
+  if(process.env.QA_PUBLIC_REPORT_PATH){
+    const f=path.resolve(process.env.QA_PUBLIC_REPORT_PATH);
+    fs.mkdirSync(path.dirname(f),{recursive:true});
+    fs.writeFileSync(f,JSON.stringify(evidence,null,2),{mode:0o600});
+  }
+  event('FINAL_PUBLIC_EVIDENCE',evidence);
+}
+function readOwnerKey(){
+  const f=process.env.QA_WALLET_BACKUP_PATH;
+  if(!f||!path.isAbsolute(f))throw Error('QA_WALLET_BACKUP_PATH_REQUIRED');
+  const s=fs.lstatSync(f);
+  if(!s.isFile()||s.isSymbolicLink()||s.size>2000)
+    throw Error('QA_WALLET_FILE_INVALID');
+  const value=JSON.parse(fs.readFileSync(f,'utf8'));
+  if(!Array.isArray(value)||value.length!==64||
+     value.some(x=>!Number.isInteger(x)||x<0||x>255))
+    throw Error('QA_WALLET_KEY_BYTES_INVALID');
+  const key=Keypair.fromSecretKey(Uint8Array.from(value));
+  value.fill(0);
+  if(key.publicKey.toBase58()!==OWNER)
+    throw Error('QA_WALLET_OWNER_MISMATCH');
+  return key;
+}
+function assertSpotIntent(data){
+  if(data.inputMint!==SOL||data.outputMint!==USDC||
+     String(data.inAmount)!==INPUT.toString()||
+     !/^[1-9][0-9]*$/.test(String(data.outAmount))||
+     BigInt(data.outAmount)===0n)
+    throw Error('ORDER_OR_BUILD_INPUT_OUTPUT_MISMATCH');
+  // Never permit an order that claims zero/negative output.
+}
+async function requestJson(url){
+  const ctrl=new AbortController();
+  const timer=setTimeout(()=>ctrl.abort(),12000);
+  try{
+    const res=await fetch(url,{
+      signal:ctrl.signal,headers:{Accept:'application/json',
+      ...(process.env.JUPITER_API_KEY?
+        {'x-api-key':process.env.JUPITER_API_KEY}:{})}});
+    if(!res.ok)throw Error('JUPITER_QUOTE_HTTP_'+res.status);
+    return await res.json();
+  } finally {clearTimeout(timer);}
+}
+async function postOne(url,payload){
+  const ctrl=new AbortController();
+  const timer=setTimeout(()=>ctrl.abort(),20000);
+  try{
+    const res=await fetch(url,{
+      method:'POST',signal:ctrl.signal,
+      headers:{'Content-Type':'application/json',Accept:'application/json',
+        ...(process.env.JUPITER_API_KEY?
+          {'x-api-key':process.env.JUPITER_API_KEY}:{})},
+      body:JSON.stringify(payload),
+    });
+    let parsed=null;
+    try{parsed=await res.json();}catch{}
+    return {status:res.status,parsed};
+  } catch {
+    return {status:null,parsed:null}; // UNKNOWN: NEVER automatically resend.
+  } finally {clearTimeout(timer);}
+}
+function programIds(tx,accounts){
+  return tx.message.compiledInstructions.map(ix=>
+    accounts.get(ix.programIdIndex).toBase58());
+}
+async function accountKeys(conn,tx){
+  const tables=[];
+  for(const item of tx.message.addressTableLookups){
+    const data=await conn.getAddressLookupTable(item.accountKey);
+    if(!data.value||!data.value.key.equals(item.accountKey))
+      throw Error('LOOKUP_TABLE_MISSING');
+    tables.push(data.value);
+  }
+  return tx.message.getAccountKeys({addressLookupTableAccounts:tables});
+}
+function ownerSignerIndex(tx){
+  const header=tx.message.header;
+  const index=tx.message.staticAccountKeys.findIndex(key=>key.toBase58()===OWNER);
+  if(index<0||index>=header.numRequiredSignatures)throw Error('OWNER_NOT_REQUIRED_SIGNER');
+  return index;
+}
+function totalOwnedTokens(rows,owner,mint){
+  let n=0n;
+  const seen=new Set();
+  for(const row of rows||[]){
+    if(row.mint!==mint)continue;
+    if(row.owner==null)throw Error('TOKEN_OWNER_MISSING_IN_RECEIPT');
+    if(row.owner!==owner)continue;
+    if(seen.has(row.accountIndex))throw Error('DUPLICATE_TOKEN_ACCOUNT_INDEX');
+    seen.add(row.accountIndex);
+    const qty=row.uiTokenAmount && row.uiTokenAmount.amount;
+    if(typeof qty!=='string'||!/^(0|[1-9][0-9]*)$/.test(qty))
+      throw Error('INVALID_TOKEN_ACCOUNT_BALANCE');
+    n+=BigInt(qty);
+  }
+  return n;
+}
+async function waitFinalReceipt(conn,signature,originalMessage){
+  for(let attempt=0;attempt<35;attempt++){
+    let rec=null;
+    try{
+      rec=await conn.getTransaction(signature,{
+        commitment:'finalized',maxSupportedTransactionVersion:0});
+    }catch{}
+    if(rec){
+      if(!rec.meta||rec.meta.err||rec.transaction.signatures[0]!==signature||
+        !Buffer.from(rec.transaction.message.serialize()).equals(originalMessage))
+        throw Error('FINALIZED_MESSAGE_OR_STATUS_INVALID');
+      const ownerIdx=rec.transaction.message.staticAccountKeys
+        .findIndex(x=>x.toBase58()===OWNER);
+      if(ownerIdx<0||!Array.isArray(rec.meta.preBalances)||
+         !Array.isArray(rec.meta.postBalances))
+        throw Error('FINALIZED_OWNER_BALANCE_MISSING');
+      const debit=BigInt(rec.meta.preBalances[ownerIdx])-
+        BigInt(rec.meta.postBalances[ownerIdx]);
+      const usdc=totalOwnedTokens(rec.meta.postTokenBalances,OWNER,USDC)-
+        totalOwnedTokens(rec.meta.preTokenBalances,OWNER,USDC);
+      // Request was SOL -> USDC. Contract must actually RECEIVE USDC.
+      if(debit<INPUT||debit>MAX_TOTAL_SOL_DEBIT||usdc<=0n)
+        throw Error('FINALIZED_OWNER_DEBIT_OR_USDC_CREDIT_INVALID');
+      if(!Number.isSafeInteger(rec.meta.fee)||rec.meta.fee>Number(MAX_PRIORITY_FEE))
+        throw Error('FINALIZED_NETWORK_FEE_EXCEEDED');
+      evidence.signature=signature;
+      evidence.finalizedSlot=rec.slot;
+      evidence.transactionFeeLamports=rec.meta.fee;
+      evidence.inputSolDebitLamports=debit.toString();
+      evidence.receivedUsdcBaseUnits=usdc.toString();
+      return;
+    }
+    await sleep(1600);
+  }
+  throw Error('FINALIZED_OUTCOME_UNKNOWN_NO_RESUBMISSION');
+}
+function durableCommit(signature,message){
+  // Local journal is fsynced before submission, never uploaded as artifact.
+  // GitHub runners are ephemeral; this is not a cross-run replay lock.
+  const dirname=process.env.QA_PRIVATE_JOURNAL_DIR;
+  if(!dirname||!path.isAbsolute(dirname))throw Error('PRIVATE_JOURNAL_DIR_REQUIRED');
+  fs.mkdirSync(dirname,{recursive:true,mode:0o700});
+  const dest=path.join(dirname,'prepared-'+process.env.GITHUB_RUN_ID+'.json');
+  const checksum=crypto.createHash('sha256').update(message).digest('hex');
+  const fd=fs.openSync(dest,'wx',0o600);
+  try{
+    fs.writeFileSync(fd,JSON.stringify({owner:OWNER,signature,
+      requestLane:evidence.lane,messageSha256:checksum,createdAt:Date.now()}));
+    fs.fsyncSync(fd);
+  }finally{fs.closeSync(fd);}
+  const dirfd=fs.openSync(dirname,'r');
+  try{fs.fsyncSync(dirfd);}finally{fs.closeSync(dirfd);}
+}
+async function verifyWalletBudget(conn,key){
+  const balance=BigInt(await conn.getBalance(key.publicKey,'finalized'));
+  if(balance<MAX_TOTAL_SOL_DEBIT+MIN_SOL_RESERVE)
+    throw Error('INSUFFICIENT_CAPPED_QA_WALLET_BALANCE');
+  event('BUDGET_CHECK',{balanceLamports:balance.toString(),
+    inputLamports:INPUT.toString(),maxTotalDebitLamports:MAX_TOTAL_SOL_DEBIT.toString()});
+}
+async function orderLane(conn,key,lane){
+  const query=new URLSearchParams({
+    inputMint:SOL,outputMint:USDC,amount:INPUT.toString(),taker:OWNER,
+  });
+  // NO exclusions/optional router params: allow all Jupiter engines to compete.
+  const raw=await requestJson('https://api.jup.ag/swap/v2/order?'+query);
+  assertSpotIntent(raw);
+  if(!['metis','jupiterz','dflow','okx'].includes(raw.router))
+    throw Error('ORDER_UNRECOGNIZED_ROUTER');
+  evidence.router=raw.router;
+  event('UNRESTRICTED_ORDER_QUOTE',{selectedRouter:raw.router,
+    expectedUsdcBaseUnits:String(raw.outAmount),mode:raw.mode,
+    hasExecutableTransaction:typeof raw.transaction==='string'&&raw.transaction.length>80});
+  if(EXPECTED[lane]&&EXPECTED[lane]!==raw.router)
+    throw Error('TARGET_ROUTER_NOT_SELECTED_NO_FUNDS_SPENT_'+raw.router);
+  if(typeof raw.transaction!=='string'||raw.transaction.length<80||
+    typeof raw.requestId!=='string'||raw.requestId.length<3)
+    throw Error('ORDER_EXECUTABLE_TRANSACTION_NOT_AVAILABLE');
+  if(raw.transactionVersion!=null&&Number(raw.transactionVersion)!==0)
+    throw Error('ORDER_UNSUPPORTED_TRANSACTION_VERSION');
+  const rawBytes=Buffer.from(raw.transaction,'base64');
+  if(rawBytes.length>1232||rawBytes.length<100)
+    throw Error('ORDER_TRANSACTION_BYTES_INVALID');
+  const tx=VersionedTransaction.deserialize(rawBytes);
+  if(tx.version!==0||tx.message.header.numRequiredSignatures>2)
+    throw Error('ORDER_UNSUPPORTED_SIGNING_LAYOUT');
+  const signerIdx=ownerSignerIndex(tx);
+  const payer=tx.message.staticAccountKeys[0].toBase58();
+  // Sponsor/market maker payer is supported only on the JupiterZ branch.
+  if(payer!==OWNER && raw.router!=='jupiterz')
+    throw Error('ORDER_NONOWNER_PAYER_NOT_APPROVED');
+  if(raw.router!=='jupiterz' && tx.message.header.numRequiredSignatures!==1)
+    throw Error('ORDER_MULTISIGNER_OUTSIDE_JUPITERZ');
+  const keys=await accountKeys(conn,tx);
+  const programs=programIds(tx,keys);
+  const expectedPrograms={
+    metis:[METIS],jupiterz:[JUPITERZ_V2,JUPITERZ_LEGACY,METIS],
+    dflow:[DFLOW],okx:[OKX],
+  }[raw.router];
+  if(!programs.some(p=>expectedPrograms.includes(p)))
+    throw Error('ORDER_EXPECTED_ROUTER_PROGRAM_NOT_PRESENT');
+  // Reject direct unauthorized system SOL transfers over the 0.001 SOL
+  // swap input + a bounded rent margin. Other transaction instructions
+  // remain from the original Jupiter API response, never modified.
+  for(const ix of tx.message.compiledInstructions){
+    if(keys.get(ix.programIdIndex).toBase58()!==SystemProgram.programId.toBase58())continue;
+    const data=Buffer.from(ix.data);
+    if(data.length>=12&&data.readUInt32LE(0)===2 &&
+       data.readBigUInt64LE(4)>MAX_TOTAL_SOL_DEBIT)
+      throw Error('ORDER_UNBOUNDED_SYSTEM_TRANSFER');
+  }
+  if(raw.router==='metis'&&payer===OWNER){
+    // Reuse audited signer-side instruction allowlist from the bot.
+    const {reviewStandaloneJupiterInstructions}=
+      require('../bot/src/jupiterInstructionPolicy.ts');
+    const formatted={
+      source:'jupiter-v2-unexecuted-order',inputMint:SOL,outputMint:USDC,
+      taker:OWNER,feePayer:OWNER,requiredSigners:[OWNER],
+      inputAmountBaseUnits:INPUT.toString(),
+      expectedOutputAmountBaseUnits:String(raw.outAmount),
+      transactionBase64:raw.transaction,transactionBytes:rawBytes.length,
+      messageVersion:'v0',router:'metis',readyForAutomaticExecution:false,
+      signed:false,broadcast:false,
+    };
+    await reviewStandaloneJupiterInstructions(formatted,conn);
+  }
+  const validHeight=Number(raw.lastValidBlockHeight);
+  if(raw.router==='jupiterz'){
+    // RFQ quotes expire quickly. Reject if no usable timestamp exists.
+    const until=Number(raw.expireAt);
+    if(!Number.isFinite(until)||until<=Date.now())
+      throw Error('JUPITERZ_RFQ_EXPIRED_OR_UNKNOWN_TIMESTAMP');
+  }else if(!Number.isSafeInteger(validHeight)||
+    validHeight<await conn.getBlockHeight('confirmed'))
+    throw Error('ORDER_LAST_VALID_HEIGHT_EXPIRED');
+  tx.sign([key]); // partial; RFQ market maker may co-sign at /execute
+  const signedOwn=tx.signatures[signerIdx];
+  if(!signedOwn||signedOwn.every(b=>b===0))
+    throw Error('ORDER_OWNER_SIGNATURE_MISSING');
+  // On aggregator single-signer routes, locally simulate signed bytes.
+  // RFQ may intentionally need the counterparty's signature at /execute.
+  if(tx.message.header.numRequiredSignatures===1){
+    const sim=await conn.simulateTransaction(tx,{
+      sigVerify:true,replaceRecentBlockhash:false,commitment:'confirmed'});
+    if(!sim.value||sim.value.err!==null)
+      throw Error('ORDER_SIGNED_SIMULATION_FAILED');
+  }
+  // RFQ's final signature may be added by MM; checkpoint by wallet signature
+  // and requestId before one POST. Never auto resend an uncertain request.
+  durableCommit(bs58.encode(signedOwn),Buffer.from(tx.message.serialize()));
+  evidence.broadcastCount=1;
+  const response=await postOne('https://api.jup.ag/swap/v2/execute',{
+    signedTransaction:Buffer.from(tx.serialize()).toString('base64'),
+    requestId:raw.requestId,
+  });
+  const signedResult=response.parsed;
+  if(!signedResult||typeof signedResult.signature!=='string'||
+    signedResult.signature.length<60)
+    throw Error('ORDER_EXECUTE_RESULT_UNKNOWN_NO_RESUBMISSION');
+  const signature=signedResult.signature;
+  event('ORDER_EXECUTE_RESULT',{router:raw.router,signature,
+    providerStatus:signedResult.status,providerCode:signedResult.code});
+  // Trust only independently finalized on-chain settlement, not provider success.
+  await waitFinalReceipt(conn,signature,Buffer.from(tx.message.serialize()));
+}
+function buildInstruction(raw){
+  if(!raw||typeof raw.programId!=='string'||!Array.isArray(raw.accounts)||
+     typeof raw.data!=='string')throw Error('BUILD_INSTRUCTION_INVALID');
+  const programId=new PublicKey(raw.programId);
+  const keys=raw.accounts.map(k=>{
+    const key=new PublicKey(k.pubkey);
+    if(k.isSigner&&key.toBase58()!==OWNER)
+      throw Error('BUILD_UNEXPECTED_ADDITIONAL_SIGNER');
+    return {pubkey:key,isSigner:k.isSigner===true,isWritable:k.isWritable===true};
+  });
+  const bytes=Buffer.from(raw.data,'base64');
+  if(bytes.toString('base64')!==raw.data)
+    throw Error('BUILD_INSTRUCTION_ENCODING');
+  return new TransactionInstruction({programId,keys,data:bytes});
+}
+function lookupTables(raw){
+  if(!raw||typeof raw!=='object'||Array.isArray(raw))return [];
+  const entries=Object.entries(raw);
+  if(entries.length>8)throw Error('BUILD_LOOKUP_TABLES_TOO_MANY');
+  return entries.map(([address,list])=>{
+    if(!Array.isArray(list)||list.length>256)
+      throw Error('BUILD_LOOKUP_TABLE_INVALID');
+    return new AddressLookupTableAccount({
+      key:new PublicKey(address),state:{
+        deactivationSlot:BigInt('18446744073709551615'),
+        lastExtendedSlot:0,lastExtendedSlotStartIndex:0,
+        addresses:list.map(s=>new PublicKey(s)),
+      }});
+  });
+}
+async function buildLane(conn,key,lane){
+  const query=new URLSearchParams({
+    inputMint:SOL,outputMint:USDC,amount:INPUT.toString(),taker:OWNER,
+    slippageBps:'100',
+  });
+  if(lane==='build-jito-route')query.set('forJitoBundle','true');
+  const b=await requestJson('https://api.jup.ag/swap/v2/build?'+query);
+  assertSpotIntent(b);
+  evidence.router='metis';
+  if(b.transactionVersion!=null&&Number(b.transactionVersion)!==0)
+    throw Error('BUILD_V1_NOT_SUPPORTED_IN_QA');
+  if(!b.swapInstruction||b.swapInstruction.programId!==METIS)
+    throw Error('BUILD_MAIN_SWAP_NOT_METIS');
+  if(b.tipInstruction)throw Error('BUILD_UNEXPECTED_TIP_NO_TIP_REQUESTED');
+  if(!b.blockhashWithMetadata||!Array.isArray(b.blockhashWithMetadata.blockhash)||
+    b.blockhashWithMetadata.blockhash.length!==32)
+    throw Error('BUILD_BLOCKHASH_INVALID');
+  const lastValid=b.blockhashWithMetadata.lastValidBlockHeight;
+  if(!Number.isSafeInteger(lastValid)||lastValid<await conn.getBlockHeight('confirmed'))
+    throw Error('BUILD_BLOCKHASH_EXPIRED');
+  const hash=bs58.encode(Buffer.from(b.blockhashWithMetadata.blockhash));
+  const tables=lookupTables(b.addressesByLookupTableAddress);
+  const setup=(b.setupInstructions||[]).map(buildInstruction);
+  const cleanup=b.cleanupInstruction?[buildInstruction(b.cleanupInstruction)]:[];
+  const others=(b.otherInstructions||[]).map(buildInstruction);
+  const compute=(b.computeBudgetInstructions||[]).map(buildInstruction);
+  const swap=buildInstruction(b.swapInstruction);
+  // Defend against unexpected SystemProgram transfers and compute spikes.
+  const rawSteps=[...setup,swap,...cleanup,...others];
+  const permitted=new Set([
+    METIS,SystemProgram.programId.toBase58(),
+    'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL',
+    'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
+    'TokenzQdBNbLqP5VEhdkAS6EPF6txFVk2zC1v7v8bZ',
+    'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr',
+    ComputeBudgetProgram.programId.toBase58(),
+  ]);
+  for(const ix of rawSteps){
+    if(!permitted.has(ix.programId.toBase58()))
+      throw Error('BUILD_UNREVIEWED_TOP_LEVEL_PROGRAM');
+    if(ix.programId.equals(SystemProgram.programId)&&ix.data.length>=12&&
+      ix.data.readUInt32LE(0)===2&&
+      ix.data.readBigUInt64LE(4)>MAX_TOTAL_SOL_DEBIT)
+      throw Error('BUILD_UNBOUNDED_SYSTEM_TRANSFER');
+  }
+  let unitPrice=0n;
+  for(const ix of compute){
+    if(!ix.programId.equals(ComputeBudgetProgram.programId))
+      throw Error('BUILD_INVALID_COMPUTE_PROGRAM');
+    if(ix.data[0]===3&&ix.data.length===9)
+      unitPrice=ix.data.readBigUInt64LE(1);
+    else throw Error('BUILD_UNEXPECTED_COMPUTE_OPCODE');
+  }
+  if(unitPrice*1400000n/1000000n>MAX_PRIORITY_FEE)
+    throw Error('BUILD_PRIORITY_FEE_TOO_HIGH');
+  const finalIxs=[...rawSteps]; // Add only verified compute price + dynamic limit.
+  const make=limit=>new VersionedTransaction(new TransactionMessage({
+    payerKey:key.publicKey,recentBlockhash:hash,
+    instructions:[
+      ComputeBudgetProgram.setComputeUnitLimit({units:limit}),
+      ...compute,...finalIxs,
+    ],
+  }).compileToV0Message(tables));
+  const pre=make(1400000);
+  if(pre.serialize().length>1232)throw Error('BUILD_TX_TOO_LARGE');
+  const preliminary=await conn.simulateTransaction(pre,{
+    commitment:'confirmed',replaceRecentBlockhash:true,sigVerify:false});
+  if(!preliminary.value||preliminary.value.err!==null)
+    throw Error('BUILD_COMPUTE_PREFLIGHT_FAILED');
+  const units=Math.min(1400000,Math.max(120000,
+    Math.ceil((preliminary.value.unitsConsumed||1000000)*1.2)));
+  const tx=make(units);
+  if(tx.serialize().length>1232)throw Error('BUILD_FINAL_TX_TOO_LARGE');
+  tx.sign([key]);
+  if(tx.message.staticAccountKeys[0].toBase58()!==OWNER||
+     tx.message.header.numRequiredSignatures!==1)
+    throw Error('BUILD_INVALID_SIGNER_LAYOUT');
+  const checked=await conn.simulateTransaction(tx,{
+    commitment:'confirmed',replaceRecentBlockhash:false,sigVerify:true});
+  if(!checked.value||checked.value.err!==null)
+    throw Error('BUILD_SIGNED_MAINNET_SIMULATION_FAILED');
+  const signature=bs58.encode(Buffer.from(tx.signatures[0]));
+  event('BUILD_SIGNED_READY',{lane,signature,computeUnits:units,
+    forJitoBundleRequested:lane==='build-jito-route',
+    submissionTransport:'RPC_NOT_JITO_BUNDLE'});
+  durableCommit(signature,Buffer.from(tx.message.serialize()));
+  evidence.broadcastCount=1;
+  // One exact send. No SDK execute() and no hidden RPC retries.
+  let sendError=null;
+  try{
+    const returned=await conn.sendRawTransaction(tx.serialize(),{
+      skipPreflight:false,maxRetries:0,
+    });
+    if(returned!==signature)throw Error('BUILD_BROADCAST_SIGNATURE_MISMATCH');
+  }catch(error){sendError=cleanError(error);}
+  // Even when transport failed, transaction might have landed. Reconcile the
+  // originally signed signature; never build or send a replacement.
+  event('BUILD_SUBMISSION',{signature,transportError:sendError});
+  await waitFinalReceipt(conn,signature,Buffer.from(tx.message.serialize()));
+}
+function selfTest(){
+  if(!ALLOWED.has('order-jupiterz')||ALLOWED.has('wash-trading'))
+    throw Error('SELF_TEST_LANE_POLICY_FAILED');
+  if(INPUT!==1000000n||MAX_TOTAL_SOL_DEBIT>9000000n)
+    throw Error('SELF_TEST_BUDGET_MISMATCH');
+  if(Object.keys(EXPECTED).length!==4)
+    throw Error('SELF_TEST_ROUTER_COVERAGE_MISMATCH');
+  event('SELF_TEST_OK',{lanes:[...ALLOWED],immutableInputLamports:INPUT.toString(),
+    doesNotSubmitOnSelfTest:true});
+}
+async function main(){
+  const lane=process.env.ACCEPTANCE_LANE;
+  if(process.argv[2]==='--self-test'){selfTest();return;}
+  if(process.argv[2]!=='--funded'||!ALLOWED.has(lane))
+    throw Error('FUNDED_MODE_REQUIRES_NAMED_ACCEPTANCE_LANE');
+  if(process.env.DRY_RUN!=='false'||process.env.QA_LIVE_APPROVAL!==
+    'EXPLICIT_FUNDED_JUPITER_ORDER_BUILD_TEST')
+    throw Error('FUNDED_OWNER_APPROVAL_GATE_NOT_MET');
+  if(process.env.GITHUB_RUN_ATTEMPT!=='1')
+    throw Error('FUNDED_WORKFLOW_RERUN_BLOCKED');
+  if(!process.env.RPC_URL||!process.env.RPC_URL.startsWith('https://'))
+    throw Error('RPC_URL_NOT_CONFIGURED');
+  const key=readOwnerKey();
+  const conn=new Connection(process.env.RPC_URL,{
+    commitment:'confirmed',disableRetryOnRateLimit:true});
+  await verifyWalletBudget(conn,key);
+  if(lane.startsWith('order-'))await orderLane(conn,key,lane);
+  else await buildLane(conn,key,lane);
+  finish('FINALIZED_ONCHAIN_BUY_AND_OWNER_TOKEN_CREDIT_VERIFIED',true);
+}
+main().catch(e=>{
+  finish(cleanError(e),false);
+  process.exitCode=1;
+});
