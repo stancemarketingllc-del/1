@@ -428,14 +428,53 @@ async function buildLane(conn,key,intent,{preflightOnly=false}={}){
     'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr',
     ComputeBudgetProgram.programId.toBase58(),
   ]);
+  const {TOKEN_PROGRAM_ID,TOKEN_2022_PROGRAM_ID,ASSOCIATED_TOKEN_PROGRAM_ID,
+    getAssociatedTokenAddressSync}=botRequire('@solana/spl-token');
+  const owner=key.publicKey;
+  const wrappedAta=getAssociatedTokenAddressSync(new PublicKey(SOL),owner,false,
+    TOKEN_PROGRAM_ID);
+  let swapIxs=0;
   for(const ix of rawSteps){
-    if(!permitted.has(ix.programId.toBase58()))
-      throw Error('BUILD_UNREVIEWED_TOP_LEVEL_PROGRAM');
-    if(ix.programId.equals(SystemProgram.programId)&&ix.data.length>=12&&
-      ix.data.readUInt32LE(0)===2&&
-      ix.data.readBigUInt64LE(4)>MAX_TOTAL_SOL_DEBIT)
-      throw Error('BUILD_UNBOUNDED_SYSTEM_TRANSFER');
+    const p=ix.programId.toBase58();
+    if(!permitted.has(p))throw Error('BUILD_UNREVIEWED_TOP_LEVEL_PROGRAM');
+    if(p===METIS){swapIxs++;if(ix!==swap)
+      throw Error('BUILD_METIS_INSTRUCTION_OUTSIDE_SWAP');}
+    if(ix.programId.equals(ComputeBudgetProgram.programId))
+      throw Error('BUILD_COMPUTE_PROGRAM_OUTSIDE_COMPUTE_SECTION');
+    if(ix.programId.equals(SystemProgram.programId)){
+      if(ix.data.length!==12||ix.data.readUInt32LE(0)!==2||
+        ix.keys[0]?.pubkey.toBase58()!==OWNER||
+        !ix.keys[1]?.pubkey.equals(wrappedAta)||
+        ix.data.readBigUInt64LE(4)>INPUT)
+        throw Error('BUILD_UNAUTHORIZED_SYSTEM_TRANSFER');
+    }
+    if(ix.programId.equals(TOKEN_PROGRAM_ID)||ix.programId.equals(TOKEN_2022_PROGRAM_ID)){
+      const opcode=ix.data[0];
+      if(opcode===17){
+        if(!ix.keys[0]?.pubkey.equals(wrappedAta))
+          throw Error('BUILD_SYNC_NATIVE_NON_WSOLA');
+      }else if(opcode===9){
+        if(!ix.keys[0]?.pubkey.equals(wrappedAta)||
+          !ix.keys[1]?.pubkey.equals(owner)||
+          !ix.keys[2]?.pubkey.equals(owner))
+          throw Error('BUILD_CLOSE_NON_OWNER_WSOLA');
+      }else throw Error('BUILD_UNAPPROVED_DIRECT_TOKEN_OPERATION');
+    }
+    if(ix.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID)){
+      const mintKey=ix.keys[3]?.pubkey;
+      const ataKey=ix.keys[1]?.pubkey;
+      const ownerKey=ix.keys[2]?.pubkey;
+      const tokenProg=ix.keys[5]?.pubkey;
+      if(!mintKey||!ataKey||!ownerKey?.equals(owner)||
+        !tokenProg?.equals(TOKEN_PROGRAM_ID)||
+        ![SOL,USDC].includes(mintKey.toBase58())||
+        !ataKey.equals(getAssociatedTokenAddressSync(
+          mintKey,owner,false,TOKEN_PROGRAM_ID))||
+        ![0,1].includes(ix.data[0]??0)||ix.data.length>1)
+        throw Error('BUILD_UNAUTHORIZED_ASSOCIATED_TOKEN_CREATE');
+    }
   }
+  if(swapIxs!==1)throw Error('BUILD_REQUIRES_ONE_METIS_SWAP');
   let unitPrice=0n;
   for(const ix of compute){
     if(!ix.programId.equals(ComputeBudgetProgram.programId))
