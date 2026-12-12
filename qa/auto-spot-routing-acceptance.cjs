@@ -1,0 +1,338 @@
+'use strict';
+/**
+ * Owner-triggered, one-shot MAINNET acceptance for independently authorized
+ * spot trading. NOT a maker/holder/volume loop.
+ *
+ * Uses actual bot QA-branch modules: RaydiumSwap, quoteCpmmExactInput,
+ * prepareStandaloneJupiterOrder, Jupiter instruction/signed-order validation,
+ * and both journal/receipt pipelines.
+ * --self-test is deterministic and never loads a signer or sends a transaction.
+ * --live makes at most ONE bounded buy and ONE closing sell.
+ */
+const path=require('path');
+const fs=require('fs');
+const assert=require('node:assert/strict');
+const {performance}=require('node:perf_hooks');
+const {createRequire}=require('module');
+const requireBot=createRequire(path.resolve(__dirname,'../bot/src/package.json'));
+const SOL='So11111111111111111111111111111111111111112';
+const RAY='4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R';
+const CPMM_POOL='HcRKPTNnd6av9CUYAPmDZFvxFNdGQQXTxqa7ysYHG12o';
+const OWNER='J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb';
+const BUY_LAMPORTS=1000000n; // 0.001 SOL, immutable.
+const MAX_BUY_DEBIT=6500000n; // rent and network fees included
+const MAX_ROUTE_FEE=200000n;
+const results={mode:process.argv[2]||'',sourceRevision:process.env.QA_BOT_SHA||'',test:'authorized-spot',events:[]};
+const tick=()=>performance.now();
+const elapsed=t=>Math.round((tick()-t)*100)/100;
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const safe=e=>String(e?.message||e).replace(/https?:\/\/\S+/g,'[private URL redacted]').slice(0,170);
+function log(event,details){const item={event,...details};results.events.push(item);console.log('AUTO_SPOT_QA '+JSON.stringify(item));}
+function checkSigner(){
+  const {Keypair}=requireBot('@solana/web3.js');
+  const filename=process.env.QA_WALLET_BACKUP_PATH;
+  if(!filename||!path.isAbsolute(filename))throw Error('OWNER_BACKUP_FILE_REQUIRED');
+  const st=fs.lstatSync(filename);
+  if(!st.isFile()||st.isSymbolicLink()||st.size>2000)throw Error('OWNER_BACKUP_FILE_INVALID');
+  const values=JSON.parse(fs.readFileSync(filename,'utf8'));
+  if(!Array.isArray(values)||values.length!==64||
+     !values.every(x=>Number.isInteger(x)&&x>=0&&x<=255))throw Error('OWNER_BACKUP_FORMAT_INVALID');
+  const key=Keypair.fromSecretKey(Uint8Array.from(values));values.fill(0);
+  if(key.publicKey.toBase58()!==OWNER)throw Error('OWNER_BACKUP_ADDRESS_MISMATCH');
+  return key;
+}
+const chooser=()=>require('../bot/src/autoSpotRoute.ts');
+async function selfTest(){
+  const {chooseAuthorizedSpotRoute:choose}=chooser();
+  const request={inputMint:SOL,outputMint:RAY,inputAmountBaseUnits:'1000000'};
+  const now=Date.now();
+  const quote=(venue,out,fee='20000')=>({
+    venue,inputMint:SOL,outputMint:RAY,inputAmountBaseUnits:'1000000',
+    expectedOutputBaseUnits:out,estimatedNativeFeeLamports:fee,observedAtMs:now,
+  });
+  let at=tick();
+  const a=choose(request,[quote('raydium-direct','100000'),quote('jupiter','95000')],{nowMs:now});
+  assert.equal(a.chosen,'raydium-direct');assert.equal(a.compared,true);
+  log('ROUTE_DIRECT_BRANCH_PASS',{decision:a,decisionMs:elapsed(at)});
+  at=tick();
+  const b=choose(request,[quote('raydium-direct','100000'),quote('jupiter','115000')],{nowMs:now});
+  assert.equal(b.chosen,'jupiter');assert.equal(b.compared,true);
+  log('ROUTE_JUPITER_BRANCH_PASS',{decision:b,decisionMs:elapsed(at)});
+  at=tick();
+  const c=choose(request,[quote('jupiter','100000')],{nowMs:now});
+  assert.equal(c.chosen,'jupiter');assert.equal(c.compared,false);
+  log('JUPITER_ONLY_PASS',{decisionMs:elapsed(at)});
+  const sellRequest={inputMint:RAY,outputMint:SOL,inputAmountBaseUnits:'900000'};
+  const s=choose(sellRequest,[
+    {venue:'raydium-direct',inputMint:RAY,outputMint:SOL,inputAmountBaseUnits:'900000',expectedOutputBaseUnits:'990000',estimatedNativeFeeLamports:'12000',observedAtMs:now},
+    {venue:'jupiter',inputMint:RAY,outputMint:SOL,inputAmountBaseUnits:'900000',expectedOutputBaseUnits:'999000',estimatedNativeFeeLamports:'5000',observedAtMs:now}
+  ],{nowMs:now});
+  assert.equal(s.chosen,'jupiter');
+  log('SELL_NET_SOL_COMPARISON_PASS',{decision:s});
+  assert.throws(()=>choose(request,[{...quote('jupiter','100000'),observedAtMs:now-9000}],{nowMs:now}),/STALE/);
+  assert.throws(()=>choose(request,[{...quote('jupiter','100000'),inputAmountBaseUnits:'2000000'}],{nowMs:now}),/STALE/);
+  assert.throws(()=>choose(request,[],{nowMs:now}),/NO_EXECUTABLE/);
+  log('STALE_MISMATCHED_EMPTY_ROUTES_REJECTED',{count:3});
+  results.passed=true;
+}
+async function ownedToken(conn,PublicKey){
+  const wallet=new PublicKey(OWNER),mint=new PublicKey(RAY);
+  const rows=await conn.getParsedTokenAccountsByOwner(wallet,{mint},'finalized');
+  let units=0n,decimals;
+  for(const {account} of rows.value){
+    const entry=account.data?.parsed?.info?.tokenAmount;
+    if(!entry||!/^(0|[1-9][0-9]*)$/.test(entry.amount))throw Error('UNVERIFIED_TOKEN_UNITS');
+    if(decimals!==undefined&&entry.decimals!==decimals)throw Error('INCONSISTENT_DECIMALS');
+    decimals=entry.decimals;units+=BigInt(entry.amount);
+  }
+  if(decimals===undefined){
+    const mintInfo=await conn.getParsedAccountInfo(mint,'finalized');
+    decimals=mintInfo.value?.data?.parsed?.info?.decimals;
+  }
+  if(!Number.isInteger(decimals)||decimals<0||decimals>18)throw Error('MINT_DECIMALS_UNVERIFIED');
+  return {units,decimals};
+}
+function receiptOwnedDelta(rows,owner,mint){
+  let sum=0n;
+  for(const x of rows||[]){
+    if(x.mint===mint && x.owner===owner){
+      if(!/^(0|[1-9][0-9]*)$/.test(x.uiTokenAmount?.amount??''))throw Error('RECEIPT_TOKEN_AMOUNT_MISSING');
+      sum+=BigInt(x.uiTokenAmount.amount);
+    }
+  }
+  return sum;
+}
+async function finalizedReceipt(conn,signature,direction,venue){
+  const start=tick();
+  for(let i=0;i<45;i++){
+    let rec=null;
+    try{rec=await conn.getTransaction(signature,{commitment:'finalized',maxSupportedTransactionVersion:0});}catch{}
+    if(rec){
+      if(!rec.meta||rec.meta.err||rec.transaction.signatures[0]!==signature||
+         rec.transaction.message.staticAccountKeys[0]?.toBase58()!==OWNER)
+        throw Error('WRONG_OR_FAILED_FINALIZED_RECEIPT_'+signature);
+      const pre=receiptOwnedDelta(rec.meta.preTokenBalances,OWNER,RAY);
+      const post=receiptOwnedDelta(rec.meta.postTokenBalances,OWNER,RAY);
+      const delta=post-pre;
+      const solDelta=BigInt(rec.meta.postBalances[0])-BigInt(rec.meta.preBalances[0]);
+      if(direction==='buy'&&(delta<=0n||solDelta>=0n||-solDelta>MAX_BUY_DEBIT))
+        throw Error('BUY_FINALIZED_DELTA_OR_DEBIT_OUTSIDE_CAP');
+      if(direction==='sell'&&(delta>=0n||solDelta<=0n))
+        throw Error('SELL_FINALIZED_DELTA_INVALID');
+      const result={direction,venue,signature,slot:rec.slot,tokenDelta:delta.toString(),
+        nativeSolDelta:solDelta.toString(),networkFeeLamports:rec.meta.fee,
+        finalizedWaitMs:elapsed(start),explorerUrl:'https://solscan.io/tx/'+signature};
+      log('FINALIZED_CHAIN_RECEIPT',result);
+      return {...result,delta};
+    }
+    await sleep(2000);
+  }
+  throw Error('UNKNOWN_FINALIZATION_NO_RETRY_'+signature);
+}
+async function quoteDirect(sdk,BN,quoteCpmmExactInput,inputMint,amount){
+  const started=tick();
+  const {poolInfo,rpcData}=await sdk.cpmm.getPoolInfoFromRpc(CPMM_POOL);
+  const a=poolInfo.mintA?.address,b=poolInfo.mintB?.address;
+  if(!((a===SOL&&b===RAY)||(a===RAY&&b===SOL))||
+     poolInfo.programId!=='CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C')
+    throw Error('DIRECT_CPMM_POOL_IDENTITY_CHANGED');
+  const baseIn=inputMint===a;
+  const quoted=quoteCpmmExactInput(rpcData,new BN(amount.toString()),baseIn);
+  const output=quoted?.outputAmount?.toString();
+  if(!output||!/^[1-9][0-9]*$/.test(output))throw Error('DIRECT_CPMM_QUOTE_UNAVAILABLE');
+  log('DIRECT_POOL_QUOTED',{direction:inputMint===SOL?'buy':'sell',quoteMs:elapsed(started),
+    outputBaseUnits:output,poolId:CPMM_POOL});
+  return {poolInfo,output};
+}
+async function quoteBoth({conn,key,sdk,BN,quoteCpmmExactInput,amount,inputMint,outputMint}){
+  const started=tick(),now=Date.now();
+  const {prepareStandaloneJupiterOrder}=require('../bot/src/jupiterOrder.ts');
+  // Jupiter Metis can route across Raydium, Meteora, Orca and other supported pools.
+  // Non-Metis RFQ routes require a different signer-side policy; never approve
+  // them without that independent review.
+  const [direct,jupiter]=await Promise.allSettled([
+    quoteDirect(sdk,BN,quoteCpmmExactInput,inputMint,amount),
+    prepareStandaloneJupiterOrder({
+      inputMint,outputMint,inputAmountBaseUnits:amount.toString(),
+      maxInputAmountBaseUnits:amount.toString(),taker:OWNER,
+      slippageBps:100,maxFeeBps:200,excludeRouters:'jupiterz,dflow,okx',
+      priorityFeeLamports:50000,broadcastFeeType:'maxCap',timeoutMs:15000,
+    }),
+  ]);
+  if(direct.status!=='fulfilled'||jupiter.status!=='fulfilled'){
+    log('QUOTE_FAILURE_NO_SEND',{directStatus:direct.status,jupiterStatus:jupiter.status,
+      directReason:direct.status==='rejected'?safe(direct.reason):undefined,
+      jupiterReason:jupiter.status==='rejected'?safe(jupiter.reason):undefined});
+    throw Error('BOTH_EXECUTABLE_ROUTE_QUOTES_REQUIRED_NO_SEND');
+  }
+  if(jupiter.value.router!=='metis'||jupiter.value.inputMint!==inputMint||
+     jupiter.value.outputMint!==outputMint)throw Error('JUPITER_ROUTER_OR_MINT_UNSUPPORTED');
+  const quotes=[
+    {venue:'raydium-direct',inputMint,outputMint,inputAmountBaseUnits:amount.toString(),
+     expectedOutputBaseUnits:direct.value.output,estimatedNativeFeeLamports:'15000',observedAtMs:now},
+    {venue:'jupiter',inputMint,outputMint,inputAmountBaseUnits:amount.toString(),
+     expectedOutputBaseUnits:jupiter.value.expectedOutputAmountBaseUnits,
+     estimatedNativeFeeLamports:'55000',observedAtMs:now},
+  ];
+  const decision=chooser().chooseAuthorizedSpotRoute(
+    {inputMint,outputMint,inputAmountBaseUnits:amount.toString()},quotes,
+    {nowMs:Date.now(),maxAgeMs:25000}
+  );
+  log('AUTOMATIC_ROUTE_DECISION',{direction:inputMint===SOL?'buy':'sell',
+    chosen:decision.chosen,reason:decision.reason,compared:decision.compared,
+    quoteAndDecisionMs:elapsed(started),quotes:quotes.map(q=>({
+      venue:q.venue,expectedOutputBaseUnits:q.expectedOutputBaseUnits,
+      feeBudgetLamports:q.estimatedNativeFeeLamports})),
+    computedScores:{direct:decision.directScore,jupiter:decision.jupiterScore}});
+  return {decision,raydiumPool:direct.value.poolInfo,jupiterOrder:jupiter.value,
+    routeMs:elapsed(started)};
+}
+async function jupiterSubmit({conn,key,order,direction,amount}){
+  const {VersionedTransaction}=requireBot('@solana/web3.js');
+  const {reviewStandaloneJupiterInstructions}=require('../bot/src/jupiterInstructionPolicy.ts');
+  const {validateWalletSignedStandaloneJupiterOrder}=require('../bot/src/jupiterSignedOrder.ts');
+  const {prepareStandaloneSpotJournal,markStandaloneSpotJournal}=require('../bot/src/jupiterSpotJournal.ts');
+  const {reconcileFinalizedStandaloneJupiterOrder}=require('../bot/src/jupiterReceipt.ts');
+  const {reconcileFinalizedJupiterSell}=require('../bot/src/jupiterSpotSellReceipt.ts');
+  const {classifyStandaloneJupiterExecuteResponse}=require('../bot/src/jupiterExecutionOutcome.ts');
+  const prepared=tick();
+  const review=await reviewStandaloneJupiterInstructions(order,conn);
+  if(BigInt(review.maxPriorityFeeLamports)>MAX_ROUTE_FEE)throw Error('JUPITER_PRIORITY_CAP_EXCEEDED');
+  const height=await conn.getBlockHeight('confirmed');
+  const minOutput=BigInt(order.expectedOutputAmountBaseUnits)*98n/100n;
+  if(minOutput<=0n)throw Error('JUPITER_MINIMUM_OUTPUT_INVALID');
+  const tx=VersionedTransaction.deserialize(Buffer.from(order.transactionBase64,'base64'));
+  tx.sign([key]);
+  const encoded=Buffer.from(tx.serialize()).toString('base64');
+  const signed=validateWalletSignedStandaloneJupiterOrder(order,encoded,{
+    currentBlockHeight:height,maxInputAmountBaseUnits:amount.toString(),
+    minOutputAmountBaseUnits:minOutput.toString(),maxFeeBps:200,maxOrderAgeMs:30000,
+  });
+  const sim=await conn.simulateTransaction(tx,{commitment:'confirmed',sigVerify:true,replaceRecentBlockhash:false});
+  if(!sim?.value||sim.value.err!==null)throw Error('JUPITER_SIGNED_SIMULATION_FAILED_NO_SEND');
+  const preparedMs=elapsed(prepared);
+  const sig=signed.signature;
+  prepareStandaloneSpotJournal(order,sig,encoded); // fsynced before network
+  log('JUPITER_PREPARED',{direction,signature:sig,preparationMs:preparedMs});
+  const submitted=tick();
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);
+  let status=null,body=null;
+  try{
+    const resp=await fetch('https://api.jup.ag/swap/v2/execute',{
+      method:'POST',signal:controller.signal,
+      headers:{'Content-Type':'application/json',
+       ...(process.env.JUPITER_API_KEY?{'x-api-key':process.env.JUPITER_API_KEY}:{})},
+      body:JSON.stringify({signedTransaction:encoded,requestId:order.requestId})
+    });
+    status=resp.status;try{body=await resp.json();}catch{}
+  }catch{}finally{clearTimeout(timer);}
+  const submitMs=elapsed(submitted);
+  const reported=classifyStandaloneJupiterExecuteResponse(signed,{
+    httpStatus:status,body},minOutput.toString());
+  markStandaloneSpotJournal(sig,
+    reported.kind==='provider-reported-success-unfinalized'?'submitted':'unknown',reported.reason);
+  log('JUPITER_SUBMIT_ONCE',{direction,signature:sig,submitMs,status,providerOutcome:reported.kind,
+    neverRetry:true});
+  // The original signed transaction must settle before another trade from
+  // this one-shot QA wallet. Unknown outcome MUST block any next trade.
+  for(let i=0;i<35;i++){
+    let rec=null;
+    try{
+      rec=direction==='buy'
+        ?await reconcileFinalizedStandaloneJupiterOrder(conn,order,{
+            signature:sig,minOutputBaseUnits:minOutput.toString(),
+            maxNetSolDebitLamports:MAX_BUY_DEBIT.toString()})
+        :await reconcileFinalizedJupiterSell(conn,order,{
+            signature:sig,maxInputTokenBaseUnits:amount.toString(),
+            minNetSolCreditLamports:
+              (minOutput>75000n?minOutput-75000n:1n).toString()});
+    }catch{}
+    if(rec?.kind==='finalized-verified'){
+      markStandaloneSpotJournal(sig,'finalized-verified',rec.reason);
+      return {signature:sig,preparationMs:preparedMs,submitMs};
+    }
+    if(rec?.kind==='finalized-execution-failed'||rec?.kind==='finalized-policy-violation'){
+      markStandaloneSpotJournal(sig,
+        rec.kind==='finalized-execution-failed'?'finalized-failed':'finalized-policy-violation',
+        rec.reason);
+      throw Error('JUPITER_FINALIZED_FAILURE_NO_RETRY_'+sig);
+    }
+    await sleep(2000);
+  }
+  throw Error('JUPITER_UNRESOLVED_DO_NOT_RETRY_'+sig);
+}
+async function liveTrade(){
+  if(process.env.GITHUB_ACTIONS!=='true'||process.env.GITHUB_EVENT_NAME!=='workflow_dispatch'||
+     process.env.GITHUB_RUN_NUMBER!=='1'||process.env.GITHUB_RUN_ATTEMPT!=='1'||
+     process.env.QA_LIVE_APPROVAL!=='EXPLICIT_ONE_TIME_AUTO_SPOT_MAINNET'||
+     process.env.DRY_RUN!=='false')
+    throw Error('ONE_TIME_WORKFLOW_DISPATCH_APPROVAL_REQUIRED');
+  if(!process.env.RPC_URL?.startsWith('https://'))throw Error('PRIVATE_MAINNET_RPC_REQUIRED');
+  if(!process.env.JUPITER_API_KEY)throw Error('JUPITER_API_KEY_REQUIRED');
+  const {Connection,PublicKey}=requireBot('@solana/web3.js');
+  const {Raydium}=requireBot('@raydium-io/raydium-sdk-v2');
+  const BN=requireBot('bn.js');
+  const {quoteCpmmExactInput}=require('../bot/src/RaydiumSwap.ts');
+  const RaydiumSwap=require('../bot/src/RaydiumSwap.ts').default;
+  const {exactPurchasedAmount,assertSoldOnlyNewPurchase}=require('../bot/src/qaPurchasedPosition.ts');
+  const key=checkSigner(),conn=new Connection(process.env.RPC_URL,{
+    commitment:'confirmed',disableRetryOnRateLimit:true});
+  const balance=BigInt(await conn.getBalance(key.publicKey,'finalized'));
+  const baseline=await ownedToken(conn,PublicKey);
+  if(balance<MAX_BUY_DEBIT+10000000n)throw Error('OWNER_WALLET_LOW_BALANCE_NO_SEND');
+  log('LIVE_PREFLIGHT',{wallet:OWNER,solLamports:balance.toString(),
+    existingRayBaseUnits:baseline.units.toString(),maxPurchaseLamports:BUY_LAMPORTS.toString(),
+    maxNetBuyDebitLamports:MAX_BUY_DEBIT.toString(),oneBuyOneSell:true});
+  const sdk=await Raydium.load({owner:key,connection:conn,cluster:'mainnet',
+    disableFeatureCheck:true,disableLoadToken:true,blockhashCommitment:'confirmed'});
+  const direct=new RaydiumSwap(process.env.RPC_URL,
+    requireBot('bs58').encode(key.secretKey));
+  const doTrade=async(direction,units)=>{
+    const inputMint=direction==='buy'?SOL:RAY, outputMint=direction==='buy'?RAY:SOL;
+    const selected=await quoteBoth({conn,key,sdk,BN,quoteCpmmExactInput,
+      amount:units,inputMint,outputMint});
+    let signature,adapterMs;
+    if(selected.decision.chosen==='raydium-direct'){
+      const amt=direction==='buy'?Number(units)/1e9:
+        exactPurchasedAmount(0n,units,units,baseline.decimals).adapterAmount;
+      const started=tick();
+      signature=await direct.swap(direction,amt,RAY,selected.raydiumPool,'CPMM',0.02);
+      adapterMs=elapsed(started);
+      log('DIRECT_SWAP_ADAPTER_RETURNED',{direction,signature,adapterMs,
+        includesBuildSubmissionAndConfirmedReceipt:true});
+    }else{
+      const sent=await jupiterSubmit({conn,key,order:selected.jupiterOrder,direction,amount:units});
+      signature=sent.signature;adapterMs=sent.preparationMs+sent.submitMs;
+    }
+    const chain=await finalizedReceipt(conn,signature,direction,selected.decision.chosen);
+    return {signature,venue:selected.decision.chosen,decision:selected.decision,
+      routeMs:selected.routeMs,adapterMs,chain};
+  };
+  const buy=await doTrade('buy',BUY_LAMPORTS);
+  const afterBuy=await ownedToken(conn,PublicKey);
+  if(baseline.decimals!==afterBuy.decimals)throw Error('TOKEN_DECIMALS_CHANGED');
+  const acquired=exactPurchasedAmount(baseline.units,afterBuy.units,buy.chain.delta,baseline.decimals);
+  log('BUY_POSITION_VERIFIED',{purchasedBaseUnits:acquired.purchasedBaseUnits.toString()});
+  // This is a true round-trip on an established asset, not repeated volume
+  // generation. A sell is performed only after the exact buy is finalized.
+  const sell=await doTrade('sell',acquired.purchasedBaseUnits);
+  const finalBalance=await ownedToken(conn,PublicKey);
+  assertSoldOnlyNewPurchase(baseline.units,finalBalance.units,acquired.purchasedBaseUnits,sell.chain.delta);
+  log('CLOSED_PURCHASED_POSITION',{sameTokenBalanceAsStart:true,
+    boughtVia:buy.venue,soldVia:sell.venue,buySignature:buy.signature,sellSignature:sell.signature});
+  results.live={buySignature:buy.signature,sellSignature:sell.signature,
+    routes:[buy.venue,sell.venue],finalTokenBalanceMatchesStart:true};
+  results.passed=true;
+}
+(async()=>{
+  try{
+    if(process.argv[2]==='--self-test')await selfTest();
+    else if(process.argv[2]==='--live')await liveTrade();
+    else throw Error('ARGUMENT_MUST_BE_--self-test_OR_--live');
+  }catch(e){results.passed=false;results.error=safe(e);console.error('AUTO_SPOT_QA_FAILED '+safe(e));process.exitCode=1;}
+  finally{
+    const destination=process.env.QA_PUBLIC_REPORT_PATH;
+    if(destination){fs.mkdirSync(path.dirname(destination),{recursive:true});
+      fs.writeFileSync(destination,JSON.stringify(results,null,2));}
+  }
+})();
