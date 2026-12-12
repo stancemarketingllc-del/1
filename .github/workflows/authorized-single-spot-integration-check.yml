@@ -86,8 +86,8 @@ jobs:
               console.log('REAL_BOT_AUTO_SPOT_PLAN '+JSON.stringify(result));
             }
           })().catch(e=>{
-            console.error('REAL_BOT_AUTO_SPOT_PLAN_FAILED '+String(e.message||e)
-              .replace(/https?:\\/\\/\\S+/g,'[RPC hidden]'));process.exitCode=1;
+            console.error('REAL_BOT_AUTO_SPOT_PLAN_FAILED '+
+              String(e.message||e).split('https:')[0].slice(0,180));process.exitCode=1;
           });
           JS
       - name: Verify no legacy session imports new spot module
