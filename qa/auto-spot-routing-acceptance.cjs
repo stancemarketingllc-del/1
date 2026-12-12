@@ -263,7 +263,7 @@ async function jupiterSubmit({conn,key,order,direction,amount}){
 }
 async function liveTrade(){
   if(process.env.GITHUB_ACTIONS!=='true'||process.env.GITHUB_EVENT_NAME!=='workflow_dispatch'||
-     process.env.GITHUB_RUN_NUMBER!=='2'||process.env.GITHUB_RUN_ATTEMPT!=='1'||
+     process.env.GITHUB_RUN_NUMBER!=='1'||process.env.GITHUB_RUN_ATTEMPT!=='1'||
      process.env.QA_LIVE_APPROVAL!=='EXPLICIT_ONE_TIME_AUTO_SPOT_MAINNET'||
      process.env.DRY_RUN!=='false')
     throw Error('ONE_TIME_WORKFLOW_DISPATCH_APPROVAL_REQUIRED');
