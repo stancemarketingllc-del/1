@@ -548,8 +548,8 @@ async function buildLane(conn,key,intent,{preflightOnly=false}={}){
   if(unitPrice*1400000n/1000000n>MAX_PRIORITY_FEE)
     throw Error('BUILD_PRIORITY_FEE_TOO_HIGH');
   const finalIxs=[...rawSteps]; // Add only verified compute price + dynamic limit.
-  const make=limit=>new VersionedTransaction(new TransactionMessage({
-    payerKey:key.publicKey,recentBlockhash:hash,
+  const make=(limit,recentBlockhash=hash)=>new VersionedTransaction(new TransactionMessage({
+    payerKey:key.publicKey,recentBlockhash,
     instructions:[
       ComputeBudgetProgram.setComputeUnitLimit({units:limit}),
       ...compute,...finalIxs,
@@ -563,8 +563,28 @@ async function buildLane(conn,key,intent,{preflightOnly=false}={}){
     throw Error('BUILD_COMPUTE_PREFLIGHT_FAILED');
   const units=Math.min(1400000,Math.max(120000,
     Math.ceil((preliminary.value.unitsConsumed||1000000)*1.2)));
-  const tx=make(units);
+  // Jupiter's returned blockhash can be unfamiliar to the submission RPC.
+  // The first preflight deliberately replaces the hash and therefore cannot
+  // establish that this hash will be accepted when the transaction is signed.
+  // Refresh from the SAME RPC used for simulation and submission instead.
+  const originalHashValid=await conn.isBlockhashValid(hash,{
+    commitment:'confirmed'}).then(x=>x.value).catch(()=>null);
+  const recent=await conn.getLatestBlockhash('confirmed');
+  if(!recent?.blockhash||!Number.isSafeInteger(recent.lastValidBlockHeight))
+    throw Error('BUILD_RPC_FRESH_BLOCKHASH_UNAVAILABLE');
+  let tx=make(units,recent.blockhash);
   if(tx.serialize().length>1232)throw Error('BUILD_FINAL_TX_TOO_LARGE');
+  let unsigned=await conn.simulateTransaction(tx,{
+    commitment:'confirmed',replaceRecentBlockhash:false,sigVerify:false});
+  event('BUILD_BLOCKHASH_AND_UNSIGNED_CHECK',{
+    leg:intent.leg,originalJupiterHashRecognized:originalHashValid,
+    refreshedFromSigningRpc:true,simulationErr:unsigned?.value?.err??null,
+    unitsConsumed:unsigned?.value?.unitsConsumed??null,
+    signed:false,broadcast:false,
+  });
+  if(!unsigned?.value||unsigned.value.err!==null)
+    throw Error('BUILD_FRESH_UNSIGNED_SIMULATION_FAILED_'+
+      JSON.stringify(unsigned?.value?.err??'NO_VALUE').slice(0,160));
   if(preflightOnly){
     event('BUILD_BUY_PRE_SIGN_PREFLIGHT',{router:'metis',
       intendedInputBaseUnits:intent.inputAmountBaseUnits,
@@ -578,8 +598,15 @@ async function buildLane(conn,key,intent,{preflightOnly=false}={}){
     throw Error('BUILD_INVALID_SIGNER_LAYOUT');
   const checked=await conn.simulateTransaction(tx,{
     commitment:'confirmed',replaceRecentBlockhash:false,sigVerify:true});
-  if(!checked.value||checked.value.err!==null)
-    throw Error('BUILD_SIGNED_MAINNET_SIMULATION_FAILED');
+  if(!checked.value||checked.value.err!==null){
+    const reason=JSON.stringify(checked?.value?.err??'NO_VALUE').slice(0,170);
+    const logs=checked?.value?.logs||[];
+    event('BUILD_SIGNED_SIMULATION_DIAGNOSTIC',{
+      leg:intent.leg,reason,lastProgramLogs:logs.slice(-4).map(s=>String(s).slice(0,130)),
+      signed:true,broadcast:false,
+    });
+    throw Error('BUILD_SIGNED_MAINNET_SIMULATION_FAILED_'+reason);
+  }
   const signature=bs58.encode(Buffer.from(tx.signatures[0]));
   event('BUILD_SIGNED_READY',{leg:intent.leg,signature,computeUnits:units,
     forJitoBundleRequested:false,
