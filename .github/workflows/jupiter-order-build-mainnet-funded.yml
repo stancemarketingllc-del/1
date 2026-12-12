@@ -1,14 +1,16 @@
-name: LIVE - Jupiter Order + Build - FOUR finalized spot trades (manual)
-# Four independently verified owner-approved swaps in one serialized run:
-# Order SOL->USDC, Build SOL->USDC, Build USDC->SOL, Order USDC->SOL.
-# Both buys fixed to 0.001 SOL; sells only use acquired USDC.
+name: LIVE - Jupiter Order + Build - EIGHT finalized spot trades (manual)
+# Eight individually finalized owner-approved transactions in one serialized run:
+# A: Order buy -> Build buy -> Build sell -> Order sell.
+# B: Order buy -> Build sell -> Build buy -> Order sell (cross-adapter exits).
+# Four buys fixed to 0.001 SOL each; sells exactly acquired USDC only.
+# Previously owned USDC is preserved as a baseline and cannot count as a purchase.
 # Unrestricted Order chooses its winning router; never fake a router proof.
 # Not scheduled; never invokes maker, holder or volume trading.
 on:
   workflow_dispatch:
     inputs:
       live_approval:
-        description: "Type exactly I_AUTHORIZE_FOUR_FUNDED_SPOT_SWAPS — two 0.001 SOL buys and two sales"
+        description: "Type I_AUTHORIZE_EIGHT_FUNDED_SPOT_SWAPS for four 0.001 SOL buys and four matching sales"
         required: true
         type: string
 permissions:
@@ -18,9 +20,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   funded-spot-proof:
-    if: ${{ false }} # Disabled: old four-leg action must not run against the revised eight-leg source
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && inputs.live_approval == 'I_AUTHORIZE_EIGHT_FUNDED_SPOT_SWAPS' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     environment:
       name: ENV
     env:
@@ -28,7 +30,7 @@ jobs:
       DRY_RUN: 'false'
       JITO_ENABLED: 'false'
       QA_LIVE_APPROVAL: EXPLICIT_FUNDED_JUPITER_ORDER_BUILD_TEST
-      ACCEPTANCE_LANE: order-build-4leg
+      ACCEPTANCE_LANE: order-build-8leg
       QA_BOT_SHA: 4ca0766b6b94f6f4013ff8cbc7f71a622e2f659a
       RPC_URL: ${{ secrets.RPC_URL }}
       JUPITER_API_KEY: ${{ secrets.JUPITER_API_KEY }}
@@ -51,7 +53,7 @@ jobs:
       - name: Install bot dependencies without lifecycle scripts
         working-directory: bot/src
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Verify source, four finalized-leg invariants and live unsigned API transactions
+      - name: Verify eight finalized-leg invariants and live unsigned buy/sell API transactions
         shell: bash
         run: |
           set -euo pipefail
@@ -63,8 +65,8 @@ jobs:
             qa/jupiter-order-build-funded-qa.cjs --self-test
           node -r ./bot/src/node_modules/ts-node/register/transpile-only \
             qa/jupiter-order-build-funded-qa.cjs --preflight
-          echo FOUR_LEG_PRE_SIGN_PREFLIGHT_PASSED_WITHOUT_LOADING_WALLET
-      - name: Perform four owner-approved mainnet swap legs with receipt and token reconciliation
+          echo EIGHT_LEG_PRE_SIGN_PREFLIGHT_PASSED_WITHOUT_LOADING_WALLET
+      - name: Perform eight owner-approved mainnet swaps with per-leg receipts and wallet reconciliation
         shell: bash
         env:
           QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
@@ -82,15 +84,15 @@ jobs:
           chmod 600 "$QA_WALLET_BACKUP_PATH"
           trap 'rm -f "$QA_WALLET_BACKUP_PATH"' EXIT
           export QA_PRIVATE_JOURNAL_DIR="$RUNNER_TEMP/private-jupiter-acceptance-journal"
-          export QA_PUBLIC_REPORT_PATH="$GITHUB_WORKSPACE/reports/jupiter-funded-four-leg-${GITHUB_RUN_ID}.json"
+          export QA_PUBLIC_REPORT_PATH="$GITHUB_WORKSPACE/reports/jupiter-funded-eight-leg-${GITHUB_RUN_ID}.json"
           node -r ./bot/src/node_modules/ts-node/register/transpile-only \
             qa/jupiter-order-build-funded-qa.cjs --funded
-          echo 'FOUR_SEPARATE_REAL_MAINNET_SOL_USDC_SWAPS_FINALIZED_AND_RECONCILED'
+          echo 'EIGHT_DISTINCT_MAINNET_ORDER_BUILD_TRANSACTIONS_FINALIZED_AND_RECONCILED'
       - name: Upload only sanitized evidence - never keys, raw signed transactions or journals
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: jupiter-order-build-four-leg-funded-mainnet-evidence
+          name: jupiter-order-build-eight-leg-funded-mainnet-evidence
           path: reports/jupiter-funded-*.json
           if-no-files-found: warn
           retention-days: 30
