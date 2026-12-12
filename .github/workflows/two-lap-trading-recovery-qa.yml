@@ -25,15 +25,70 @@ concurrency:
 
 jobs:
   register-and-check:
+    # Zero-spend confirmation of BOTH child addresses and both live market
+    # routes before anyone approves real SOL transfers.
     if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 8
+    environment:
+      name: ENV
+    env:
+      RPC_URL: ${{ secrets.RPC_URL }}
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      QA_MIN_OWNER_LAMPORTS: '25000000'
+      TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Verify existing real mainnet QA harness syntax, no funding
-        run: node --check qa/jito-two-independent-spot-swaps-live.cjs
+      - uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: 6e5ae057904472d8f4eced34c64ca4f298cef395
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact bot dependencies and check QA syntax without funding
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd bot/src && npm ci --ignore-scripts --no-audit --no-fund)
+          node --check qa/jito-two-independent-spot-swaps-live.cjs
+      - name: Check each child derivation, wallet balance and live pools with NO SEND
+        shell: bash
+        env:
+          QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test "$DRY_RUN" = true
+          test "$JITO_ENABLED" = false
+          test -n "${QA_WALLET_BACKUP_JSON:-}" || { echo "::error::QA admin key missing from ENV"; exit 2; }
+          for round in 1 2; do
+            cp qa/jito-two-independent-spot-swaps-live.cjs "$RUNNER_TEMP/two-round-preview-$round.cjs"
+            sed -i "s/qa-independent-jito-ray-and-usdc-2026-12-11-v1/qa-independent-jito-ray-usdc-2026-12-12-round-${round}-v1/g" "$RUNNER_TEMP/two-round-preview-$round.cjs"
+            sed -i "s/qa_jito_two_independent_dex_buys_20261211_v1/qa_two_rounds_r${round}_20261212_v1/g" "$RUNNER_TEMP/two-round-preview-$round.cjs"
+            mkdir -p "$GITHUB_WORKSPACE/two-round-readonly/round-$round"
+            export JITO_MULTI_QA_OUT="$GITHUB_WORKSPACE/two-round-readonly/round-$round"
+            node -r ./bot/src/node_modules/ts-node/register/transpile-only "$RUNNER_TEMP/two-round-preview-$round.cjs" --preflight
+            echo "ROUND_${round}_READ_ONLY_SIGNER_POOLS_RESERVE_PASS"
+          done
+          echo "BOTH_ROUNDS_READ_ONLY_READY_NO_SIGNING_NO_SEND"
+      - name: Save public two-round readiness without secrets or signing
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: two-round-read-only-ready-public
+          path: |
+            ${{ github.workspace }}/two-round-readonly/round-1/public-results.json
+            ${{ github.workspace }}/two-round-readonly/round-2/public-results.json
+          if-no-files-found: warn
+          retention-days: 14
 
   funded-two-rounds:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.approval == 'AUTHORIZE_TWO_REAL_TRADING_ROUNDS' && github.run_attempt == 1 }}
