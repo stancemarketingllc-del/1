@@ -17,7 +17,7 @@ on:
           - RECOVER_AVAILABLE_VERIFIED_WALLETS
           - RECOVER_ALL_27_VERIFIED_WALLETS
       confirm_admin_address:
-        description: 'For LIVE recovery ONLY: type the full 32-byte Base58 admin address derived from ADMIN_WALLET_PRIVATE_KEY. NEVER paste a private key.'
+        description: 'For LIVE recovery ONLY: type the public QA ADMIN address (J2jT394d...VteEmRdb). NEVER paste a private key.'
         required: true
         type: string
         default: NOT_SET
@@ -60,14 +60,6 @@ jobs:
           QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
           SWEEP_FUNDER_KEY: ${{ secrets.SWEEP_FUNDER_KEY }}
           SWEEP_WALLETS_JSON: ${{ secrets.SWEEP_WALLETS_JSON }}
-          ADMIN_WALLET_PRIVATE_KEY: ${{ secrets.ADMIN_WALLET_PRIVATE_KEY }}
-          ADMIN_WALLET_KEYPAIR_JSON: ${{ secrets.ADMIN_WALLET_KEYPAIR_JSON }}
-          ADMIN_WALLET_KEYPAIR: ${{ secrets.ADMIN_WALLET_KEYPAIR }}
-          ADMIN_KEYPAIR_JSON: ${{ secrets.ADMIN_KEYPAIR_JSON }}
-          ADMIN_KEYPAIR: ${{ secrets.ADMIN_KEYPAIR }}
-          MAIN_WALLET_PRIVATE_KEY: ${{ secrets.MAIN_WALLET_PRIVATE_KEY }}
-          MAIN_WALLET_KEYPAIR_JSON: ${{ secrets.MAIN_WALLET_KEYPAIR_JSON }}
-          MAIN_WALLET_KEYPAIR: ${{ secrets.MAIN_WALLET_KEYPAIR }}
         run: |
           set -euo pipefail
           set +x
@@ -116,22 +108,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Verify protected admin secret exists - never print its contents
+      - name: Verify QA session admin backup exists - never print its contents
         shell: bash
         env:
-          ADMIN_WALLET_PRIVATE_KEY: ${{ secrets.ADMIN_WALLET_PRIVATE_KEY }}
-          ADMIN_WALLET_KEYPAIR_JSON: ${{ secrets.ADMIN_WALLET_KEYPAIR_JSON }}
-          ADMIN_WALLET_KEYPAIR: ${{ secrets.ADMIN_WALLET_KEYPAIR }}
-          ADMIN_KEYPAIR_JSON: ${{ secrets.ADMIN_KEYPAIR_JSON }}
-          ADMIN_KEYPAIR: ${{ secrets.ADMIN_KEYPAIR }}
-          MAIN_WALLET_PRIVATE_KEY: ${{ secrets.MAIN_WALLET_PRIVATE_KEY }}
-          MAIN_WALLET_KEYPAIR_JSON: ${{ secrets.MAIN_WALLET_KEYPAIR_JSON }}
-          MAIN_WALLET_KEYPAIR: ${{ secrets.MAIN_WALLET_KEYPAIR }}
+          QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
         run: |
           set -euo pipefail
           set +x
-          if [ -z "${ADMIN_WALLET_PRIVATE_KEY:-}${ADMIN_WALLET_KEYPAIR_JSON:-}${ADMIN_WALLET_KEYPAIR:-}${ADMIN_KEYPAIR_JSON:-}${ADMIN_KEYPAIR:-}${MAIN_WALLET_PRIVATE_KEY:-}${MAIN_WALLET_KEYPAIR_JSON:-}${MAIN_WALLET_KEYPAIR:-}" ]; then
-            echo "::error::NO ADMIN SIGNER CONFIGURED IN ENV. Add ADMIN_WALLET_PRIVATE_KEY; do not choose QA or SWEEP_FUNDER as the admin."
+          if [ -z "${QA_WALLET_BACKUP_JSON:-}" ]; then
+            echo "::error::QA_WALLET_BACKUP_JSON admin signer is missing from ENV."
             exit 2
           fi
       - name: Validate pinned source, approval, key presence and syntax BEFORE spending
@@ -158,14 +143,6 @@ jobs:
           QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
           SWEEP_FUNDER_KEY: ${{ secrets.SWEEP_FUNDER_KEY }}
           SWEEP_WALLETS_JSON: ${{ secrets.SWEEP_WALLETS_JSON }}
-          ADMIN_WALLET_PRIVATE_KEY: ${{ secrets.ADMIN_WALLET_PRIVATE_KEY }}
-          ADMIN_WALLET_KEYPAIR_JSON: ${{ secrets.ADMIN_WALLET_KEYPAIR_JSON }}
-          ADMIN_WALLET_KEYPAIR: ${{ secrets.ADMIN_WALLET_KEYPAIR }}
-          ADMIN_KEYPAIR_JSON: ${{ secrets.ADMIN_KEYPAIR_JSON }}
-          ADMIN_KEYPAIR: ${{ secrets.ADMIN_KEYPAIR }}
-          MAIN_WALLET_PRIVATE_KEY: ${{ secrets.MAIN_WALLET_PRIVATE_KEY }}
-          MAIN_WALLET_KEYPAIR_JSON: ${{ secrets.MAIN_WALLET_KEYPAIR_JSON }}
-          MAIN_WALLET_KEYPAIR: ${{ secrets.MAIN_WALLET_KEYPAIR }}
         run: |
           set -euo pipefail
           set +x
