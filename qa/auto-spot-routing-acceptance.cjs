@@ -485,6 +485,22 @@ async function runTimedRouteSession(durationMs){
     owner:readOnlyIdentity,connection:conn,cluster:'mainnet',
     disableFeatureCheck:true,disableLoadToken:true,blockhashCommitment:'confirmed'}));
   const started=tick(),deadline=started+durationMs;
+  // Transient provider/RPC read failures can invalidate every quote even
+  // when a real route exists. Refresh read-only quotes with bounded backoff;
+  // no transactions are built, signed or submitted by this session.
+  async function getFreshEligibleRoute(params,attemptNumber){
+    for(let n=0;n<3;n++){
+      try{return await quoteBoth(params);}
+      catch(error){
+        const unavailable=/NO_VALID_SPOT_ROUTE_NO_SEND/.test(String(error?.message||error));
+        if(!unavailable||n===2||deadline-tick()<3500)throw error;
+        const pause=n===0?950:1600;
+        log('TRANSIENT_ALL_ROUTES_UNAVAILABLE_REQUOTE',{
+          intent:attemptNumber,retry:n+1,delayMs:pause,reason:'fresh-quote-required'});
+        await sleep(pause);
+      }
+    }
+  }
   const observations=[],errors=[];
   let previous=null,switched=0;
   const buyAmounts=[750000n,1000000n,1500000n];
@@ -505,8 +521,8 @@ async function runTimedRouteSession(durationMs){
     const direction=buy?'buy':'sell';
     const began=tick();
     try{
-      const selected=await quoteBoth({conn,key:readOnlyIdentity,sdk,BN,
-        quoteCpmmExactInput,amount:units,inputMint,outputMint});
+      const selected=await getFreshEligibleRoute({conn,key:readOnlyIdentity,sdk,BN,
+        quoteCpmmExactInput,amount:units,inputMint,outputMint},ordinal+1);
       const intent={inputMint,outputMint,inputAmountBaseUnits:units.toString(),owner:OWNER};
       if(selected.decision.chosen==='raydium-direct'){
         bind('raydium-direct',intent,{kind:'raydium-direct',pool:selected.raydiumPool,
