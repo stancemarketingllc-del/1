@@ -244,21 +244,20 @@ async function verifyWalletBudget(conn,key){
   event('BUDGET_CHECK',{balanceLamports:balance.toString(),
     inputLamports:INPUT.toString(),maxTotalDebitLamports:MAX_TOTAL_SOL_DEBIT.toString()});
 }
-async function orderLane(conn,key,lane){
+async function orderLane(conn,key,intent){
   const query=new URLSearchParams({
-    inputMint:SOL,outputMint:USDC,amount:INPUT.toString(),taker:OWNER,
+    inputMint:intent.inputMint,outputMint:intent.outputMint,
+    amount:intent.inputAmountBaseUnits,taker:OWNER,
   });
   // NO exclusions/optional router params: allow all Jupiter engines to compete.
   const raw=await requestJson('https://api.jup.ag/swap/v2/order?'+query);
-  assertSpotIntent(raw);
+  assertSpotIntent(raw,intent);
   if(!['metis','jupiterz','dflow','okx'].includes(raw.router))
     throw Error('ORDER_UNRECOGNIZED_ROUTER');
   evidence.router=raw.router;
   event('UNRESTRICTED_ORDER_QUOTE',{selectedRouter:raw.router,
     expectedUsdcBaseUnits:String(raw.outAmount),mode:raw.mode,
     hasExecutableTransaction:typeof raw.transaction==='string'&&raw.transaction.length>80});
-  if(EXPECTED[lane]&&EXPECTED[lane]!==raw.router)
-    throw Error('TARGET_ROUTER_NOT_SELECTED_NO_FUNDS_SPENT_'+raw.router);
   if(typeof raw.transaction!=='string'||raw.transaction.length<80||
     typeof raw.requestId!=='string'||raw.requestId.length<3)
     throw Error('ORDER_EXECUTABLE_TRANSACTION_NOT_AVAILABLE');
@@ -300,9 +299,10 @@ async function orderLane(conn,key,lane){
     const {reviewStandaloneJupiterInstructions}=
       require('../bot/src/jupiterInstructionPolicy.ts');
     const formatted={
-      source:'jupiter-v2-unexecuted-order',inputMint:SOL,outputMint:USDC,
+      source:'jupiter-v2-unexecuted-order',
+      inputMint:intent.inputMint,outputMint:intent.outputMint,
       taker:OWNER,feePayer:OWNER,requiredSigners:[OWNER],
-      inputAmountBaseUnits:INPUT.toString(),
+      inputAmountBaseUnits:intent.inputAmountBaseUnits,
       expectedOutputAmountBaseUnits:String(raw.outAmount),
       transactionBase64:raw.transaction,transactionBytes:rawBytes.length,
       messageVersion:'v0',router:'metis',readyForAutomaticExecution:false,
@@ -333,8 +333,8 @@ async function orderLane(conn,key,lane){
   }
   // RFQ's final signature may be added by MM; checkpoint by wallet signature
   // and requestId before one POST. Never auto resend an uncertain request.
-  durableCommit(bs58.encode(signedOwn),Buffer.from(tx.message.serialize()));
-  evidence.broadcastCount=1;
+  durableCommit(bs58.encode(signedOwn),Buffer.from(tx.message.serialize()),intent.leg);
+  evidence.broadcastCount++;
   const response=await postOne('https://api.jup.ag/swap/v2/execute',{
     signedTransaction:Buffer.from(tx.serialize()).toString('base64'),
     requestId:raw.requestId,
@@ -347,7 +347,8 @@ async function orderLane(conn,key,lane){
   event('ORDER_EXECUTE_RESULT',{router:raw.router,signature,
     providerStatus:signedResult.status,providerCode:signedResult.code});
   // Trust only independently finalized on-chain settlement, not provider success.
-  await waitFinalReceipt(conn,signature,Buffer.from(tx.message.serialize()));
+  return await waitFinalReceipt(conn,signature,Buffer.from(tx.message.serialize()),
+    intent,raw.router,'order');
 }
 function buildInstruction(raw){
   if(!raw||typeof raw.programId!=='string'||!Array.isArray(raw.accounts)||
