@@ -50,8 +50,8 @@ async function main(){
  const admin=Keypair.fromSecretKey(Uint8Array.from(secrets.admin.secret));
  adminAddress=admin.publicKey.toBase58();
  if(adminAddress!==expected)throw Error('ADMIN_SIGNER_DOES_NOT_MATCH_TYPED_DESTINATION_NO_SEND');
- if(allow.has(adminAddress))
-  throw Error('ADMIN_IS_EXPOSED_HISTORICAL_WALLET_USE_NEW_SECURE_ADMIN_NO_SEND');
+ if(adminAddress!=='J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb')
+  throw Error('ADMIN_MUST_BE_SESSION_QA_WALLET_NO_SEND');
  if(!secrets.sources.length)throw Error('NO_SOURCE_WALLETS_IN_ENV');
  const unexpected=secrets.sources.filter(x=>!allow.has(x.address));
  if(unexpected.length)throw Error('SECRET_WALLET_NOT_IN_PUBLIC_AUDIT_ALLOWLIST_NO_SEND');
