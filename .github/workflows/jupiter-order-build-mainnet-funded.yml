@@ -1,24 +1,14 @@
-name: LIVE - Jupiter Order and Build - funded mainnet acceptance
-# ONE explicitly owner-authorized SOL -> USDC spot buy per manual invocation.
-# Neither scheduled nor a maker/volume/holder strategy; no automatic closing sell.
-# All-router /order chooses its own winner; lane targets NEVER force a router.
+name: LIVE - Jupiter Order + Build - FOUR finalized spot trades (manual)
+# Four independently verified owner-approved swaps in one serialized run:
+# Order SOL->USDC, Build SOL->USDC, Build USDC->SOL, Order USDC->SOL.
+# Both buys fixed to 0.001 SOL; sells only use acquired USDC.
+# Unrestricted Order chooses its winning router; never fake a router proof.
+# Not scheduled; never invokes maker, holder or volume trading.
 on:
   workflow_dispatch:
     inputs:
-      lane:
-        description: "Choose the independent real-funds API execution path"
-        required: true
-        type: choice
-        options:
-          - order-auto
-          - order-metis
-          - order-jupiterz
-          - order-dflow
-          - order-okx
-          - build-rpc
-          - build-jito-route
       live_approval:
-        description: "Type exactly: I_AUTHORIZE_REAL_0.001_SOL_SPOT_BUY"
+        description: "Type exactly I_AUTHORIZE_FOUR_FUNDED_SPOT_SWAPS — two 0.001 SOL buys and two sales"
         required: true
         type: string
 permissions:
@@ -30,7 +20,7 @@ jobs:
   funded-spot-proof:
     if: ${{ false }} # DISABLED: multi-leg harness incomplete; no funded trades permitted
     runs-on: ubuntu-24.04
-    timeout-minutes: 16
+    timeout-minutes: 25
     environment:
       name: ENV
     env:
@@ -38,7 +28,7 @@ jobs:
       DRY_RUN: 'false'
       JITO_ENABLED: 'false'
       QA_LIVE_APPROVAL: EXPLICIT_FUNDED_JUPITER_ORDER_BUILD_TEST
-      ACCEPTANCE_LANE: ${{ inputs.lane }}
+      ACCEPTANCE_LANE: order-build-4leg
       QA_BOT_SHA: 4ca0766b6b94f6f4013ff8cbc7f71a622e2f659a
       RPC_URL: ${{ secrets.RPC_URL }}
       JUPITER_API_KEY: ${{ secrets.JUPITER_API_KEY }}
@@ -61,16 +51,20 @@ jobs:
       - name: Install bot dependencies without lifecycle scripts
         working-directory: bot/src
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Verify pinned source and exact one-shot QA policy before signer access
+      - name: Verify source, four finalized-leg invariants and live unsigned API transactions
         shell: bash
         run: |
           set -euo pipefail
           test "$GITHUB_RUN_ATTEMPT" = 1
           test "$(git -C bot rev-parse HEAD)" = "$QA_BOT_SHA"
           node --check qa/jupiter-order-build-funded-qa.cjs
-          node qa/jupiter-order-build-funded-qa.cjs --self-test
-          echo 'VERIFIED_REAL_MAINNET_ONE_ORDER_POLICY_NO_SECRET_KEYS_LOADED'
-      - name: Execute ONE capped real mainnet spot transaction and prove final chain receipt
+          node --test qa/jupiter-order-build-contracts.test.cjs
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only \
+            qa/jupiter-order-build-funded-qa.cjs --self-test
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only \
+            qa/jupiter-order-build-funded-qa.cjs --preflight
+          echo FOUR_LEG_PRE_SIGN_PREFLIGHT_PASSED_WITHOUT_LOADING_WALLET
+      - name: Perform four owner-approved mainnet swap legs with receipt and token reconciliation
         shell: bash
         env:
           QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
@@ -88,15 +82,15 @@ jobs:
           chmod 600 "$QA_WALLET_BACKUP_PATH"
           trap 'rm -f "$QA_WALLET_BACKUP_PATH"' EXIT
           export QA_PRIVATE_JOURNAL_DIR="$RUNNER_TEMP/private-jupiter-acceptance-journal"
-          export QA_PUBLIC_REPORT_PATH="$GITHUB_WORKSPACE/reports/jupiter-funded-${ACCEPTANCE_LANE}-${GITHUB_RUN_ID}.json"
+          export QA_PUBLIC_REPORT_PATH="$GITHUB_WORKSPACE/reports/jupiter-funded-four-leg-${GITHUB_RUN_ID}.json"
           node -r ./bot/src/node_modules/ts-node/register/transpile-only \
             qa/jupiter-order-build-funded-qa.cjs --funded
-          echo 'ONE_REAL_SOLANA_SPOT_BUY_FINALIZED_AND_USDC_CREDIT_PROVEN'
+          echo 'FOUR_SEPARATE_REAL_MAINNET_SOL_USDC_SWAPS_FINALIZED_AND_RECONCILED'
       - name: Upload only sanitized evidence - never keys, raw signed transactions or journals
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: jupiter-spot-funded-mainnet-evidence
+          name: jupiter-order-build-four-leg-funded-mainnet-evidence
           path: reports/jupiter-funded-*.json
           if-no-files-found: warn
           retention-days: 30
