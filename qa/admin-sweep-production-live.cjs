@@ -53,7 +53,8 @@ async function main(){
  if(adminAddress!=='J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb')
   throw Error('ADMIN_MUST_BE_SESSION_QA_WALLET_NO_SEND');
  if(!secrets.sources.length)throw Error('NO_SOURCE_WALLETS_IN_ENV');
- const unexpected=secrets.sources.filter(x=>!allow.has(x.address));
+ const unexpected=secrets.sources.filter(x=>!allow.has(x.address)||
+  ['exclude_platform_fee_wallet','2026_external_sign_receiver'].includes(allow.get(x.address)?.group));
  if(unexpected.length)throw Error('SECRET_WALLET_NOT_IN_PUBLIC_AUDIT_ALLOWLIST_NO_SEND');
  if(secrets.sources.some(x=>x.address===adminAddress))
   throw Error('SOURCE_MUST_NOT_EQUAL_ADMIN');
