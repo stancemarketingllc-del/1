@@ -23,7 +23,7 @@ jobs:
       JUPITER_API_KEY: ${{ secrets.JUPITER_API_KEY }}
       DRY_RUN: 'true'
       JITO_ENABLED: 'false'
-      QA_BOT_SHA: b551b1a1a4516ff8cf004d5f87475be3bdc2a770
+      QA_BOT_SHA: f8d519ce54d95ceec745d40a04cc2335e706e693
       TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
     steps:
       - name: Checkout QA workflow and automated decision cases
@@ -34,7 +34,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: b551b1a1a4516ff8cf004d5f87475be3bdc2a770
+          ref: f8d519ce54d95ceec745d40a04cc2335e706e693
           path: bot
           persist-credentials: false
       - uses: actions/setup-node@v4
