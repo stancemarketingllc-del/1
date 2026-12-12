@@ -1,0 +1,96 @@
+name: LIVE - Automatic Raydium vs Jupiter Spot Routing (ONE CLICK)
+# User-triggered, bounded mainnet spot acceptance only. The workflow uses real
+# bot QA source adapters and deterministic selector; it NEVER starts legacy
+# maker/holder/volume strategies or deploys the bot.
+# First manual run only. Reruns or further manual invocations cannot spend.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: one-shot-auto-spot-routing-mainnet-december-2026
+  cancel-in-progress: false
+
+jobs:
+  authorized-spot-route-roundtrip:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.run_number == 1 && github.run_attempt == 1 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: ENV
+    env:
+      CI: 'true'
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'false'
+      QA_LIVE_APPROVAL: EXPLICIT_ONE_TIME_AUTO_SPOT_MAINNET
+      QA_BOT_SHA: b551b1a1a4516ff8cf004d5f87475be3bdc2a770
+      RPC_URL: ${{ secrets.RPC_URL }}
+      JUPITER_API_KEY: ${{ secrets.JUPITER_API_KEY }}
+      TS_NODE_PROJECT: ${{ github.workspace }}/bot/src/tsconfig.json
+    steps:
+      - name: Checkout protected QA harness - never production
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Checkout exact bot source with direct Raydium and Jupiter adapters
+        uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: b551b1a1a4516ff8cf004d5f87475be3bdc2a770
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Dependency installation without scripts
+        working-directory: bot/src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Prove both automatic switch branches and compile exact bot source BEFORE funds
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_RUN_NUMBER" = 1
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$(git -C bot rev-parse HEAD)" = "$QA_BOT_SHA"
+          node --check qa/auto-spot-routing-acceptance.cjs
+          ./bot/src/node_modules/.bin/tsc --noEmit --project bot/src/tsconfig.json
+          export QA_PUBLIC_REPORT_PATH="$GITHUB_WORKSPACE/reports/auto-spot-switcher-selftest.json"
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only \
+            qa/auto-spot-routing-acceptance.cjs --self-test
+          echo 'AUTO_SWITCHER_DIRECT_AND_JUPITER_BRANCHES_VERIFIED_NO_BROADCAST'
+      - name: Real capped mainnet automatic route decision, buy, closing sell and timing
+        shell: bash
+        env:
+          QA_WALLET_BACKUP_JSON: ${{ secrets.QA_WALLET_BACKUP_JSON }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test -n "${RPC_URL:-}" || { echo 'CONFIG_MISSING_RPC_URL'; exit 2; }
+          test -n "${JUPITER_API_KEY:-}" || { echo 'CONFIG_MISSING_JUPITER_API_KEY'; exit 2; }
+          test -n "${QA_WALLET_BACKUP_JSON:-}" || { echo 'CONFIG_MISSING_QA_WALLET_BACKUP_JSON'; exit 2; }
+          echo "::add-mask::$RPC_URL"
+          echo "::add-mask::$JUPITER_API_KEY"
+          export QA_WALLET_BACKUP_PATH="$RUNNER_TEMP/one-shot-auto-spot-owner-key.json"
+          printf '%s' "$QA_WALLET_BACKUP_JSON" > "$QA_WALLET_BACKUP_PATH"
+          unset QA_WALLET_BACKUP_JSON
+          chmod 600 "$QA_WALLET_BACKUP_PATH"
+          trap 'rm -f "$QA_WALLET_BACKUP_PATH"' EXIT
+          export BOT_SESSION_ID=owner-automated-spot-qa-2026-12-12
+          export TRADE_JOURNAL_DIR="$RUNNER_TEMP/auto-spot-direct-trade-journal"
+          export JUPITER_SPOT_PERSISTENT_JOURNAL_DIR="$RUNNER_TEMP/auto-spot-jupiter-journal"
+          mkdir -p "$TRADE_JOURNAL_DIR" "$JUPITER_SPOT_PERSISTENT_JOURNAL_DIR"
+          export QA_PUBLIC_REPORT_PATH="$GITHUB_WORKSPACE/reports/auto-spot-mainnet-report.json"
+          node -r ./bot/src/node_modules/ts-node/register/transpile-only \
+            qa/auto-spot-routing-acceptance.cjs --live
+          echo 'ONE_AUTHORIZED_MAINNET_BUY_AND_CLOSING_SELL_WITH_CHAIN_RECEIPTS'
+      - name: Upload non-secret route, timing and blockchain receipt evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-automatic-spot-routing-mainnet-evidence
+          path: reports/*.json
+          if-no-files-found: warn
+          retention-days: 30
