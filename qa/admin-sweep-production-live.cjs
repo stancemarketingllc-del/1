@@ -23,7 +23,7 @@ const mode=process.env.SWEEP_LIVE_APPROVAL;
 const approvalModes=['RECOVER_AVAILABLE_VERIFIED_WALLETS','RECOVER_ALL_27_VERIFIED_WALLETS'];
 const outdir=process.env.SWEEP_EVIDENCE_DIR||path.join(process.cwd(),'sweep-evidence');
 fs.mkdirSync(outdir,{recursive:true,mode:0o700});
-let journalStatus='not_started',phase='initial',adminAddress=null,sourceAddresses=[],verified=[];
+let journalStatus='not_started',phase='initial',adminAddress=null,sourceAddresses=[],verified=[],transfersStarted=false;
 function safe(e){return String(e?.message||e).replace(/https?:\/\/[^\s"<>]+/gi,'[RPC URL]').slice(0,1100)}
 function write(obj){
  const report={schemaVersion:1,at:new Date().toISOString(),runId:process.env.GITHUB_RUN_ID||null,
@@ -132,6 +132,7 @@ async function main(){
  const adminW=Wallet.fromPrivateKey(bs58.encode(admin.secretKey),0);
  const sourcesW=liveSources.map((s,i)=>Wallet.fromPrivateKey(bs58.encode(s.keypair.secretKey),i+1));
  phase='real_custody_send_in_progress';
+ transfersStarted=true;
  write({plan,sendStarted:true});
  // WARNING: production helper explicitly forbids token burns and will not
  // drain SOL until source tokens are transferred and accounts closed.
@@ -161,7 +162,7 @@ async function main(){
 }
 main().catch(e=>{
  phase='stopped_for_review';
- write({error:safe(e),sendMayHaveStarted:journalStatus!=='not_started'});
+ write({error:safe(e),sendMayHaveStarted:transfersStarted});
  console.error('ADMIN_SWEEP_STOPPED '+safe(e));
  console.error('DO_NOT_RERUN_UNTIL_CUSTODY_JOURNALS_AND_ONCHAIN_RECEIPTS_RECONCILED');
  process.exitCode=1;
