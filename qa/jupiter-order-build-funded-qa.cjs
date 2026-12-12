@@ -672,9 +672,24 @@ async function preflightNoSigner(){
   await sleep(process.env.JUPITER_API_KEY?1150:2300);
   const build=await buildLane(conn,publicSigner,buy,{preflightOnly:true});
   if(!order.validated||!build.validated)
-    throw Error('PREFLIGHT_MISSING_EXECUTABLE_CANDIDATE');
-  event('ORDER_AND_BUILD_MAINNET_TRANSACTION_ASSEMBLY_PREFLIGHT_PASS',{
-    orderRouter:order.router,buildRouter:build.router,
+    throw Error('PREFLIGHT_BUY_EXECUTABLE_CANDIDATE_MISSING');
+  // Validate the sell adapters too. Historical USDC already belongs to
+  // the owner following the earlier finalized funded Order buy; this is a
+  // read-only quote/construction probe and never sells those tokens.
+  const owned=await ownedUsdc(conn,publicSigner);
+  const sellAmount=20000n;
+  if(owned<sellAmount)throw Error('PREFLIGHT_PUBLIC_WALLET_USDC_TOO_LOW');
+  const sell=makeIntent('sell',sellAmount.toString(),'preflight-sell');
+  await sleep(process.env.JUPITER_API_KEY?1150:2300);
+  const orderSell=await orderLane(conn,publicSigner,sell,{preflightOnly:true});
+  await sleep(process.env.JUPITER_API_KEY?1150:2300);
+  const buildSell=await buildLane(conn,publicSigner,sell,{preflightOnly:true});
+  if(!orderSell.validated||!buildSell.validated)
+    throw Error('PREFLIGHT_SELL_EXECUTABLE_CANDIDATE_MISSING');
+  event('ORDER_AND_BUILD_MAINNET_BUY_SELL_TRANSACTION_PREFLIGHT_PASS',{
+    buy:{orderRouter:order.router,buildRouter:build.router},
+    sell:{orderRouter:orderSell.router,buildRouter:buildSell.router},
+    publicUsdcBalanceBaseUnits:owned.toString(),
     signaturesCreated:0,transactionBroadcasts:0});
 }
 async function main(){
@@ -704,7 +719,7 @@ async function main(){
   let totalBuyDebit=0n;
   for(let ordinal=0;ordinal<8;ordinal++){
     const intent=nextIntent(ledger);
-    if(!intent)throw Error('FOUR_LEG_SEQUENCE_ENDED_TOO_EARLY');
+    if(!intent)throw Error('EIGHT_LEG_SEQUENCE_ENDED_TOO_EARLY');
     if(intent.direction==='buy')await verifyWalletBudget(conn,key);
     if(intent.direction==='sell'){
       const held=await ownedUsdc(conn,key);
