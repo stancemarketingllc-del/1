@@ -37,6 +37,7 @@ const OKX='proVF4pMXVaYqmy4NjniPh4pqKNfMmsihgd4wdkCX3u';
 const INPUT=1000000n; // Hard cap: exactly 0.001 SOL spent for input.
 const MAX_TOTAL_SOL_DEBIT=9000000n; // Includes account rent + all fees.
 const MIN_SOL_RESERVE=5000000n;
+const MAX_EIGHT_LEG_TOTAL_BUY_SOL_DEBIT=12000000n;
 const MAX_PRIORITY_FEE=100000n;
 const ALLOWED=new Set(['order-auto','order-metis','order-jupiterz',
   'order-dflow','order-okx','build-rpc','build-jito-route']);
@@ -645,9 +646,11 @@ async function ownedUsdc(conn,key){
 function selfTest(){
   const {LEGS,nextIntent,newLedger}=require('./jupiter-order-build-contracts.cjs');
   if(INPUT!==1000000n||MAX_TOTAL_SOL_DEBIT>9000000n||
-     LEGS.length!==4)throw Error('SELF_TEST_BUDGET_OR_SEQUENCE_MISMATCH');
+     LEGS.length!==8||LEGS.filter(l=>l.direction==='buy').length!==4||
+     LEGS.filter(l=>l.direction==='sell').length!==4)
+    throw Error('SELF_TEST_BUDGET_OR_SEQUENCE_MISMATCH');
   const first=nextIntent(newLedger());
-  if(first.leg!=='order-buy'||first.inputAmountBaseUnits!=='1000000')
+  if(first.leg!=='order-buy-a'||first.inputAmountBaseUnits!=='1000000')
     throw Error('SELF_TEST_FIRST_LEG_INVALID');
   // Check the actual functions exist: the four-leg path below is the only
   // permitted funded mode. We do not load a key or make network calls here.
@@ -678,8 +681,8 @@ async function main(){
   if(process.argv[2]==='--self-test'){selfTest();return;}
   if(process.argv[2]==='--preflight'){await preflightNoSigner();return;}
   if(process.argv[2]!=='--funded'||
-     process.env.ACCEPTANCE_LANE!=='order-build-4leg')
-    throw Error('FUNDED_FOUR_LEG_MODE_REQUIRED');
+     process.env.ACCEPTANCE_LANE!=='order-build-8leg')
+    throw Error('FUNDED_EIGHT_LEG_MODE_REQUIRED');
   if(process.env.DRY_RUN!=='false'||process.env.QA_LIVE_APPROVAL!==
     'EXPLICIT_FUNDED_JUPITER_ORDER_BUILD_TEST')
     throw Error('FUNDED_OWNER_APPROVAL_GATE_NOT_MET');
@@ -698,7 +701,8 @@ async function main(){
   evidence.startingSolLamports=String(startingSol);
   evidence.startingUsdcBaseUnits=startingUsdc.toString();
   let ledger=newLedger();
-  for(let ordinal=0;ordinal<4;ordinal++){
+  let totalBuyDebit=0n;
+  for(let ordinal=0;ordinal<8;ordinal++){
     const intent=nextIntent(ledger);
     if(!intent)throw Error('FOUR_LEG_SEQUENCE_ENDED_TOO_EARLY');
     if(intent.direction==='buy')await verifyWalletBudget(conn,key);
@@ -729,15 +733,29 @@ async function main(){
       router:proof.router,
     };
     ledger=addVerifiedReceipt(ledger,verified);
+    if(intent.direction==='buy'){
+      const thisBuyDebit= -BigInt(proof.nativeSolDeltaLamports);
+      if(thisBuyDebit<INPUT||thisBuyDebit>MAX_TOTAL_SOL_DEBIT)
+        throw Error('EIGHT_LEG_INDIVIDUAL_BUY_SOL_DEBIT_OUT_OF_BOUNDS');
+      totalBuyDebit+=thisBuyDebit;
+      if(totalBuyDebit>MAX_EIGHT_LEG_TOTAL_BUY_SOL_DEBIT)
+        throw Error('EIGHT_LEG_CUMULATIVE_SOL_BUDGET_EXCEEDED');
+    }
     if(ledger.step!==ordinal+1)throw Error('LEDGER_ADVANCE_INVALID');
+    event('VERIFIED_EIGHT_LEG_PROGRESS',{
+      completed:ledger.step,total:8,
+      finalizedSignatures:ledger.uniqueSignatures.length,
+      cumulativeBuySolDebitLamports:totalBuyDebit.toString(),
+      acceptedRouter:proof.router,
+    });
     // Jupiter's keyless tier requires pacing between API quote requests.
-    if(ordinal<3)await sleep(process.env.JUPITER_API_KEY?1150:2300);
+    if(ordinal<7)await sleep(process.env.JUPITER_API_KEY?1150:2300);
   }
   const result=outcome(ledger);
   if(!result.complete||!result.closedOwnedTestPositions||
-     result.finalizedTransactions!==4||result.buildFinalized!==2||
-     ledger.uniqueSignatures.length!==4)
-    throw Error('FOUR_LEG_SETTLEMENT_INCOMPLETE');
+     result.finalizedTransactions!==8||result.buildFinalized!==4||
+     result.orderFinalized!==4||ledger.uniqueSignatures.length!==8)
+    throw Error('EIGHT_LEG_SETTLEMENT_INCOMPLETE');
   const [endingSol,endingUsdc]=await Promise.all([
     conn.getBalance(key.publicKey,'finalized'),ownedUsdc(conn,key)]);
   evidence.endingSolLamports=String(endingSol);
@@ -745,10 +763,12 @@ async function main(){
   evidence.netSolChangeLamports=(BigInt(endingSol)-BigInt(startingSol)).toString();
   evidence.netUsdcChangeBaseUnits=(endingUsdc-startingUsdc).toString();
   if(endingUsdc!==startingUsdc)
-    throw Error('FOUR_LEG_USDC_WALLET_NOT_RECONCILED');
+    throw Error('EIGHT_LEG_USDC_WALLET_NOT_RECONCILED');
   evidence.distinctOrderRouters=result.distinctOrderRouters;
-  evidence.fourLegReceiptVerified=true;
-  finish('FOUR_DISTINCT_FINALIZED_TRANSACTIONS_EXACT_USDC_RECONCILED',true);
+  evidence.eightLegReceiptVerified=true;
+  evidence.cumulativeBuySolDebitLamports=totalBuyDebit.toString();
+  evidence.preexistingUsdcPreserved=endingUsdc===startingUsdc;
+  finish('EIGHT_DISTINCT_FINALIZED_TRANSACTIONS_EXACT_USDC_RECONCILED',true);
 }
 main().catch(e=>{
   finish(cleanError(e),false);
