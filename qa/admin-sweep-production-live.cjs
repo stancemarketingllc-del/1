@@ -181,6 +181,20 @@ async function main(){
    feeLamports=feeResult.value;
    sendLamports=calculateExactClosingSolLamports(balance,feeLamports);
    if(sendLamports>0){
+    // Test the exact amount and authority on-chain in simulation first.
+    // This RPC call cannot broadcast or change balances.
+    const probeTx=new Transaction({
+     feePayer:s.keypair.publicKey,recentBlockhash:blockhash.blockhash
+    }).add(SystemProgram.transfer({
+     fromPubkey:s.keypair.publicKey,toPubkey:admin.publicKey,lamports:sendLamports
+    }));
+    probeTx.sign(s.keypair);
+    const simulation=await conn.simulateTransaction(probeTx,{
+     sigVerify:true,commitment:'confirmed'
+    });
+    if(simulation.value.err)
+     throw Error('SOL_ONLY_SIGNED_SIMULATION_FAILED_NO_SEND_'+
+      JSON.stringify(simulation.value.err).slice(0,250));
     const srcW=Wallet.fromPrivateKey(bs58.encode(s.keypair.secretKey),0);
     // submitCustodyTransfer inside sendSol persists the one signed signature
     // before broadcast. Unknown outcomes must be reconciled, never retried.
