@@ -287,12 +287,53 @@ async function orderLane(conn,key,intent,{preflightOnly=false}={}){
   // Reject direct unauthorized system SOL transfers over the 0.001 SOL
   // swap input + a bounded rent margin. Other transaction instructions
   // remain from the original Jupiter API response, never modified.
+  if(tx.message.compiledInstructions.length<1||
+     tx.message.compiledInstructions.length>24)
+    throw Error('ORDER_UNREVIEWED_INSTRUCTION_COUNT');
+  const {TOKEN_PROGRAM_ID,TOKEN_2022_PROGRAM_ID,ASSOCIATED_TOKEN_PROGRAM_ID,
+    getAssociatedTokenAddressSync}=botRequire('@solana/spl-token');
+  const permittedOrder=new Set([
+    ...expectedPrograms,SystemProgram.programId.toBase58(),
+    ComputeBudgetProgram.programId.toBase58(),
+    TOKEN_PROGRAM_ID.toBase58(),TOKEN_2022_PROGRAM_ID.toBase58(),
+    ASSOCIATED_TOKEN_PROGRAM_ID.toBase58(),
+    'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr',
+  ]);
+  const wsolAta=getAssociatedTokenAddressSync(
+    new PublicKey(SOL),key.publicKey,false,TOKEN_PROGRAM_ID);
   for(const ix of tx.message.compiledInstructions){
-    if(keys.get(ix.programIdIndex).toBase58()!==SystemProgram.programId.toBase58())continue;
+    const pid=keys.get(ix.programIdIndex).toBase58();
+    if(!permittedOrder.has(pid))
+      throw Error('ORDER_UNREVIEWED_PROGRAM');
     const data=Buffer.from(ix.data);
-    if(data.length>=12&&data.readUInt32LE(0)===2 &&
-       data.readBigUInt64LE(4)>MAX_TOTAL_SOL_DEBIT)
-      throw Error('ORDER_UNBOUNDED_SYSTEM_TRANSFER');
+    const acct=index=>keys.get(ix.accountKeyIndexes[index]);
+    if(pid===SystemProgram.programId.toBase58()){
+      if(data.length!==12||data.readUInt32LE(0)!==2||
+         acct(0).toBase58()!==OWNER||!acct(1).equals(wsolAta)||
+         data.readBigUInt64LE(4)>INPUT)
+        throw Error('ORDER_UNAUTHORIZED_NATIVE_TRANSFER');
+    }
+    if(pid===TOKEN_PROGRAM_ID.toBase58()||
+       pid===TOKEN_2022_PROGRAM_ID.toBase58()){
+      const opcode=data[0];
+      if(opcode===17){
+        if(!acct(0).equals(wsolAta))
+          throw Error('ORDER_WRONG_SYNC_NATIVE_ACCOUNT');
+      }else if(opcode===9){
+        if(!acct(0).equals(wsolAta)||
+           !acct(1).equals(key.publicKey)||!acct(2).equals(key.publicKey))
+          throw Error('ORDER_UNEXPECTED_TOKEN_ACCOUNT_CLOSE');
+      }else throw Error('ORDER_UNAPPROVED_DIRECT_TOKEN_OPERATION');
+    }
+    if(pid===ASSOCIATED_TOKEN_PROGRAM_ID.toBase58()){
+      const mintAddr=acct(3),ownerAddr=acct(2),ata=acct(1);
+      if(!ownerAddr.equals(key.publicKey)||
+         ![SOL,USDC].includes(mintAddr.toBase58())||
+         !ata.equals(getAssociatedTokenAddressSync(mintAddr,
+           key.publicKey,false,TOKEN_PROGRAM_ID))||
+         data.length>1||![0,1].includes(data[0]??0))
+        throw Error('ORDER_UNAUTHORIZED_TOKEN_ACCOUNT_CREATE');
+    }
   }
   if(raw.router==='metis'&&payer===OWNER){
     // Reuse audited signer-side instruction allowlist from the bot.
