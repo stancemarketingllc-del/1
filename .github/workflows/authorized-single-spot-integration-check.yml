@@ -29,7 +29,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
-          ref: cc74a480995fb56f97a9f742f5696df8240f32c8
+          ref: c6a75747205d3ea466d43944ed613ec7ada52e6a
           path: bot
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -63,6 +63,12 @@ jobs:
         run: |
           ./node_modules/.bin/jest --config jest.config.js --runInBand --testPathPattern='authorized-auto-spot|spot-forward-routes' --verbose
           echo 'AUTHORIZED_AUTO_SPOT_REGRESSION_PASS'
+      - name: Verify existing trade journal crash/restart safety - no signer or broadcast
+        working-directory: bot
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --testPathPattern='trade-journal|trade-retry-safety' --verbose
+          echo 'CORE_TRADE_JOURNAL_STATE_MACHINE_REGRESSIONS_PASS'
       - name: Verify integrated THREE-WAY Raydium, Order and Build quotes on MAINNET - no signer
         shell: bash
         run: |
