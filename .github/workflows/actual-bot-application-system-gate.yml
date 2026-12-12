@@ -1,0 +1,87 @@
+name: Actual bot application integration gate - source, app, runtime - NO BROADCAST
+# Full application source gate. This does NOT represent a successful live trading lap;
+# only manual, separately authorized live acceptance can prove live transaction settlement.
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/actual-bot-application-system-gate.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: actual-bot-application-system-gate-no-broadcast
+  cancel-in-progress: false
+jobs:
+  source-integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CI: 'true'
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      JUPITER_SPOT_EXECUTION_ENABLED: 'false'
+      NEXT_TELEMETRY_DISABLED: '1'
+      NODE_OPTIONS: '--max-old-space-size=4096'
+    steps:
+      - name: Checkout actual December bot development branch - never Render main
+        uses: actions/checkout@v4
+        with:
+          repository: forricherforpoorerllc-spec/v0-raydium-trading-bot
+          ref: qa/full-system-integration-2026-12-12
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install actual application and bot source dependencies, no build hooks
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd bot && npm ci --ignore-scripts --no-audit --no-fund)
+          (cd bot/src && npm ci --ignore-scripts --no-audit --no-fund)
+      - name: Compile actual bot and dashboard API route source with TypeScript
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd bot/src && ./node_modules/.bin/tsc --noEmit)
+          (cd bot && ./node_modules/.bin/tsc --noEmit)
+          echo 'ACTUAL_BOT_SRC_AND_API_COMPILE_PASS'
+      - name: Run actual registered unit regression suites, no network broadcast
+        working-directory: bot
+        run: ./node_modules/.bin/jest --config jest.config.js --runInBand --silent
+      - name: Production build the actual Next.js application, without changing Render
+        working-directory: bot
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/next build
+          test -f .next/BUILD_ID
+          echo 'ACTUAL_BOT_NEXT_APP_PRODUCTION_BUILD_PASS'
+      - name: Boot real application routes on runner localhost - no keys and no trades
+        working-directory: bot
+        shell: bash
+        run: |
+          set -euo pipefail
+          PORT=3100 ./node_modules/.bin/next start -p 3100 > "$RUNNER_TEMP/bot-http-smoke.log" 2>&1 &
+          app_pid=$!
+          trap 'kill "$app_pid" 2>/dev/null || true' EXIT
+          ready=false
+          for i in $(seq 1 40); do
+            status=$(curl -sS --max-time 5 -o "$RUNNER_TEMP/capabilities.json" -w '%{http_code}' http://127.0.0.1:3100/api/spot/capabilities || true)
+            if [ "$status" = '200' ]; then ready=true; break; fi
+            sleep 1
+          done
+          if [ "$ready" != true ]; then
+            echo '::error::REAL_NEXT_API_CAPABILITIES_FAILED'
+            tail -n 40 "$RUNNER_TEMP/bot-http-smoke.log"
+            exit 1
+          fi
+          node -e "const fs=require('fs');const r=JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP+'/capabilities.json','utf8'));if(r.spotTradingEnabled===true||r.executionEnabled===true)throw Error('UNAUTHORIZED_LIVE_SPOT_FLAG');console.log('ACTUAL_BOT_SPOT_API_BOUND_AND_SAFE_'+JSON.stringify(r).slice(0,600))"
+          echo 'ACTUAL_BOT_SERVER_HTTP_SMOKE_PASS'
+      - name: Post-gate safety and scope statement
+        if: always()
+        shell: bash
+        run: |
+          echo 'No RPC, wallet signer, Jupiter execute, Raydium trade, Jito tip, SOL funding, or production deployment was authorized by this gate.'
+          echo 'Real child-wallet funding/buys/sells/close/return require separate signed and finalized mainnet acceptance.'
