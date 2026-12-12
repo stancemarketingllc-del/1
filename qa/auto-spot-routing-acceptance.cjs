@@ -159,21 +159,34 @@ async function quoteBoth({conn,key,sdk,BN,quoteCpmmExactInput,amount,inputMint,o
       priorityFeeLamports:50000,broadcastFeeType:'maxCap',timeoutMs:15000,
     }),
   ]);
-  if(direct.status!=='fulfilled'||jupiter.status!=='fulfilled'){
-    log('QUOTE_FAILURE_NO_SEND',{directStatus:direct.status,jupiterStatus:jupiter.status,
+  const quotes=[];
+  let raydiumPool=null,jupiterOrder=null;
+  if(direct.status==='fulfilled'){
+    raydiumPool=direct.value.poolInfo;
+    quotes.push({venue:'raydium-direct',inputMint,outputMint,
+      inputAmountBaseUnits:amount.toString(),
+      expectedOutputBaseUnits:direct.value.output,
+      estimatedNativeFeeLamports:'15000',observedAtMs:Date.now()});
+  }
+  if(jupiter.status==='fulfilled'){
+    const order=jupiter.value;
+    if(order.router!=='metis'||order.inputMint!==inputMint||
+       order.outputMint!==outputMint)
+       throw Error('JUPITER_ROUTER_OR_MINT_UNSUPPORTED');
+    jupiterOrder=order;
+    quotes.push({venue:'jupiter',inputMint,outputMint,
+      inputAmountBaseUnits:amount.toString(),
+      expectedOutputBaseUnits:order.expectedOutputAmountBaseUnits,
+      estimatedNativeFeeLamports:'55000',observedAtMs:Date.now()});
+  }
+  if(direct.status==='rejected'||jupiter.status==='rejected'){
+    log('ROUTE_UNAVAILABLE_USE_VALID_ALTERNATIVE',{
+      direction:inputMint===SOL?'buy':'sell',
+      directStatus:direct.status,jupiterStatus:jupiter.status,
       directReason:direct.status==='rejected'?safe(direct.reason):undefined,
       jupiterReason:jupiter.status==='rejected'?safe(jupiter.reason):undefined});
-    throw Error('BOTH_EXECUTABLE_ROUTE_QUOTES_REQUIRED_NO_SEND');
   }
-  if(jupiter.value.router!=='metis'||jupiter.value.inputMint!==inputMint||
-     jupiter.value.outputMint!==outputMint)throw Error('JUPITER_ROUTER_OR_MINT_UNSUPPORTED');
-  const quotes=[
-    {venue:'raydium-direct',inputMint,outputMint,inputAmountBaseUnits:amount.toString(),
-     expectedOutputBaseUnits:direct.value.output,estimatedNativeFeeLamports:'15000',observedAtMs:now},
-    {venue:'jupiter',inputMint,outputMint,inputAmountBaseUnits:amount.toString(),
-     expectedOutputBaseUnits:jupiter.value.expectedOutputAmountBaseUnits,
-     estimatedNativeFeeLamports:'55000',observedAtMs:now},
-  ];
+  if(quotes.length===0)throw Error('NO_VALID_SPOT_ROUTE_NO_SEND');
   const decision=chooser().chooseAuthorizedSpotRoute(
     {inputMint,outputMint,inputAmountBaseUnits:amount.toString()},quotes,
     {nowMs:Date.now(),maxAgeMs:25000}
@@ -184,8 +197,7 @@ async function quoteBoth({conn,key,sdk,BN,quoteCpmmExactInput,amount,inputMint,o
       venue:q.venue,expectedOutputBaseUnits:q.expectedOutputBaseUnits,
       feeBudgetLamports:q.estimatedNativeFeeLamports})),
     computedScores:{direct:decision.directScore,jupiter:decision.jupiterScore}});
-  return {decision,raydiumPool:direct.value.poolInfo,jupiterOrder:jupiter.value,
-    routeMs:elapsed(started)};
+  return {decision,raydiumPool,jupiterOrder,routeMs:elapsed(started)};
 }
 async function jupiterSubmit({conn,key,order,direction,amount}){
   const {VersionedTransaction}=requireBot('@solana/web3.js');
@@ -322,11 +334,13 @@ async function liveTrade(){
       const amt=direction==='buy'?Number(units)/1e9:
         exactPurchasedAmount(0n,units,units,baseline.decimals).adapterAmount;
       const started=tick();
+      if(!selected.raydiumPool)throw Error('DIRECT_ROUTE_MISSING_VALIDATED_POOL_NO_SEND');
       signature=await direct.swap(direction,amt,RAY,selected.raydiumPool,'CPMM',0.02);
       adapterMs=elapsed(started);
       log('DIRECT_SWAP_ADAPTER_RETURNED',{direction,signature,adapterMs,
         includesBuildSubmissionAndConfirmedReceipt:true});
     }else{
+      if(!selected.jupiterOrder)throw Error('JUPITER_ROUTE_MISSING_VALIDATED_ORDER_NO_SEND');
       const sent=await jupiterSubmit({conn,key,order:selected.jupiterOrder,direction,amount:units});
       signature=sent.signature;adapterMs=sent.preparationMs+sent.submitMs;
     }
