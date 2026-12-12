@@ -24,10 +24,10 @@ jobs:
       SELL_DURATION_MS: '1600'
       LOOP_INTERVAL_MS: '350'
       RPC_URL: 'https://api.mainnet-beta.solana.com'
-      SESSION_DIR: ${{ runner.temp }}/two-lap-sessions
-      RECOVERY_DIR: ${{ runner.temp }}/two-lap-recovery
-      TRADE_JOURNAL_DIR: ${{ runner.temp }}/two-lap-trade-journal
-      CUSTODY_JOURNAL_DIR: ${{ runner.temp }}/two-lap-custody-journal
+      SESSION_DIR: /tmp/stance-two-lap-sessions
+      RECOVERY_DIR: /tmp/stance-two-lap-recovery
+      TRADE_JOURNAL_DIR: /tmp/stance-two-lap-trade-journal
+      CUSTODY_JOURNAL_DIR: /tmp/stance-two-lap-custody-journal
       # Disposable QA-only test key; no production signer or account.
       SESSION_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000001'
       NEXT_TELEMETRY_DISABLED: '1'
