@@ -481,35 +481,110 @@ async function buildLane(conn,key,intent){
   return await waitFinalReceipt(conn,signature,Buffer.from(tx.message.serialize()),
     intent,'metis','build');
 }
+async function ownedUsdc(conn,key){
+  const rows=await conn.getParsedTokenAccountsByOwner(key.publicKey,{
+    mint:new PublicKey(USDC)},'finalized');
+  let units=0n;
+  for(const row of rows.value){
+    const info=row.account.data?.parsed?.info;
+    if(info?.mint!==USDC||info?.owner!==OWNER)
+      throw Error('WALLET_TOKEN_ACCOUNT_IDENTITY_INVALID');
+    const amount=info?.tokenAmount?.amount;
+    if(typeof amount!=='string'||!/^(0|[1-9][0-9]*)$/.test(amount))
+      throw Error('WALLET_TOKEN_BALANCE_INVALID');
+    units+=BigInt(amount);
+  }
+  return units;
+}
 function selfTest(){
-  if(!ALLOWED.has('order-jupiterz')||ALLOWED.has('wash-trading'))
-    throw Error('SELF_TEST_LANE_POLICY_FAILED');
-  if(INPUT!==1000000n||MAX_TOTAL_SOL_DEBIT>9000000n)
-    throw Error('SELF_TEST_BUDGET_MISMATCH');
-  if(Object.keys(EXPECTED).length!==4)
-    throw Error('SELF_TEST_ROUTER_COVERAGE_MISMATCH');
-  event('SELF_TEST_OK',{lanes:[...ALLOWED],immutableInputLamports:INPUT.toString(),
-    doesNotSubmitOnSelfTest:true});
+  const {LEGS,nextIntent,newLedger}=require('./jupiter-order-build-contracts.cjs');
+  if(INPUT!==1000000n||MAX_TOTAL_SOL_DEBIT>9000000n||
+     LEGS.length!==4)throw Error('SELF_TEST_BUDGET_OR_SEQUENCE_MISMATCH');
+  const first=nextIntent(newLedger());
+  if(first.leg!=='order-buy'||first.inputAmountBaseUnits!=='1000000')
+    throw Error('SELF_TEST_FIRST_LEG_INVALID');
+  // Check the actual functions exist: the four-leg path below is the only
+  // permitted funded mode. We do not load a key or make network calls here.
+  if(typeof orderLane!=='function'||typeof buildLane!=='function'||
+     typeof waitFinalReceipt!=='function')throw Error('SELF_TEST_EXECUTORS_MISSING');
+  event('SELF_TEST_OK',{sequence:LEGS.map(x=>x.name),
+    maxInputEachBuyLamports:INPUT.toString(),
+    noPrivateKeyLoaded:true,neverSubmitInSelfTest:true});
 }
 async function main(){
-  const lane=process.env.ACCEPTANCE_LANE;
   if(process.argv[2]==='--self-test'){selfTest();return;}
-  if(process.argv[2]!=='--funded'||!ALLOWED.has(lane))
-    throw Error('FUNDED_MODE_REQUIRES_NAMED_ACCEPTANCE_LANE');
+  if(process.argv[2]!=='--funded'||
+     process.env.ACCEPTANCE_LANE!=='order-build-4leg')
+    throw Error('FUNDED_FOUR_LEG_MODE_REQUIRED');
   if(process.env.DRY_RUN!=='false'||process.env.QA_LIVE_APPROVAL!==
     'EXPLICIT_FUNDED_JUPITER_ORDER_BUILD_TEST')
     throw Error('FUNDED_OWNER_APPROVAL_GATE_NOT_MET');
-  if(process.env.GITHUB_RUN_ATTEMPT!=='1')
-    throw Error('FUNDED_WORKFLOW_RERUN_BLOCKED');
+  if(process.env.GITHUB_RUN_ATTEMPT!=='1'||!process.env.GITHUB_RUN_ID)
+    throw Error('FUNDED_WORKFLOW_RETRY_OR_NON_ACTION_BLOCKED');
   if(!process.env.RPC_URL||!process.env.RPC_URL.startsWith('https://'))
     throw Error('RPC_URL_NOT_CONFIGURED');
+  const {newLedger,nextIntent,addVerifiedReceipt,outcome}=
+    require('./jupiter-order-build-contracts.cjs');
   const key=readOwnerKey();
   const conn=new Connection(process.env.RPC_URL,{
     commitment:'confirmed',disableRetryOnRateLimit:true});
   await verifyWalletBudget(conn,key);
-  if(lane.startsWith('order-'))await orderLane(conn,key,lane);
-  else await buildLane(conn,key,lane);
-  finish('FINALIZED_ONCHAIN_BUY_AND_OWNER_TOKEN_CREDIT_VERIFIED',true);
+  const [startingSol,startingUsdc]=await Promise.all([
+    conn.getBalance(key.publicKey,'finalized'),ownedUsdc(conn,key)]);
+  evidence.startingSolLamports=String(startingSol);
+  evidence.startingUsdcBaseUnits=startingUsdc.toString();
+  let ledger=newLedger();
+  for(let ordinal=0;ordinal<4;ordinal++){
+    const intent=nextIntent(ledger);
+    if(!intent)throw Error('FOUR_LEG_SEQUENCE_ENDED_TOO_EARLY');
+    if(intent.direction==='buy')await verifyWalletBudget(conn,key);
+    if(intent.direction==='sell'){
+      const held=await ownedUsdc(conn,key);
+      if(held<BigInt(intent.inputAmountBaseUnits))
+        throw Error('UNFUNDED_SELL_INTENT_BLOCKED');
+    }
+    event('BEGIN_FUNDED_LEG',{step:ordinal+1,name:intent.leg,
+      direction:intent.direction,channel:intent.channel,
+      inputBaseUnits:intent.inputAmountBaseUnits});
+    // Each leg quotes afresh and sends at most one signed transaction.
+    // A pending/unknown receipt halts the remaining legs, even if a quote
+    // from the other path is still available. No venue substitution.
+    const proof=intent.channel==='order'
+      ?await orderLane(conn,key,intent)
+      :await buildLane(conn,key,intent);
+    const actualOutput=intent.direction==='buy'
+      ?proof.tokenDeltaBaseUnits:proof.nativeSolDeltaLamports;
+    const verified={
+      leg:intent.leg,channel:intent.channel,direction:intent.direction,
+      signature:proof.signature,state:'finalized-verified',
+      originalMessageVerified:proof.originalMessageVerified===true,
+      slot:proof.finalizedSlot,
+      inputAmountBaseUnits:intent.inputAmountBaseUnits,
+      outputAmountBaseUnits:actualOutput,
+      networkFeeLamports:String(proof.networkFeeLamports),
+      router:proof.router,
+    };
+    ledger=addVerifiedReceipt(ledger,verified);
+    if(ledger.step!==ordinal+1)throw Error('LEDGER_ADVANCE_INVALID');
+    // Jupiter's keyless tier requires pacing between API quote requests.
+    if(ordinal<3)await sleep(process.env.JUPITER_API_KEY?1150:2300);
+  }
+  const result=outcome(ledger);
+  if(!result.complete||!result.closedOwnedTestPositions||
+     result.finalizedTransactions!==4||result.buildFinalized!==2||
+     ledger.uniqueSignatures.length!==4)
+    throw Error('FOUR_LEG_SETTLEMENT_INCOMPLETE');
+  const [endingSol,endingUsdc]=await Promise.all([
+    conn.getBalance(key.publicKey,'finalized'),ownedUsdc(conn,key)]);
+  evidence.endingSolLamports=String(endingSol);
+  evidence.endingUsdcBaseUnits=endingUsdc.toString();
+  evidence.netSolChangeLamports=(BigInt(endingSol)-BigInt(startingSol)).toString();
+  evidence.netUsdcChangeBaseUnits=(endingUsdc-startingUsdc).toString();
+  if(endingUsdc!==startingUsdc)
+    throw Error('FOUR_LEG_USDC_WALLET_NOT_RECONCILED');
+  evidence.distinctOrderRouters=result.distinctOrderRouters;
+  evidence.fourLegReceiptVerified=true;
+  finish('FOUR_DISTINCT_FINALIZED_TRANSACTIONS_EXACT_USDC_RECONCILED',true);
 }
 main().catch(e=>{
   finish(cleanError(e),false);
