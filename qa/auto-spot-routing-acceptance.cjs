@@ -299,6 +299,100 @@ async function preflight(){
     totalReadOnlyMs:elapsed(started),signing:false,broadcast:false,solSpent:0});
   results.passed=true;
 }
+
+/**
+ * Multiple independent buy/sell ROUTING decisions using live mainnet quotes.
+ * No wallet signer is loaded. No positions are opened/closed.
+ * Measures whether BOTH adapters can prepare usable routes across sizes and
+ * directions without misrepresenting read-only tests as funded transactions.
+ */
+async function quoteMatrix(){
+  if(!process.env.RPC_URL?.startsWith('https://'))throw Error('RPC_URL_REQUIRED_MATRIX');
+  const {Connection,Keypair,PublicKey}=requireBot('@solana/web3.js');
+  const {Raydium}=requireBot('@raydium-io/raydium-sdk-v2');
+  const BN=requireBot('bn.js');
+  const {quoteCpmmExactInput}=require('../bot/src/RaydiumSwap.ts');
+  const {chooseAuthorizedSpotRoute}=chooser();
+  const conn=new Connection(process.env.RPC_URL,{commitment:'confirmed',disableRetryOnRateLimit:true});
+  const ownerMintBalance=await ownedToken(conn,PublicKey);
+  const disposableKey=Keypair.generate(); // public identity only, never a live signer
+  const sdk=await Raydium.load({owner:disposableKey,connection:conn,
+    cluster:'mainnet',disableFeatureCheck:true,disableLoadToken:true,
+    blockhashCommitment:'confirmed'});
+  const owned=ownerMintBalance.units;
+  const samples=[
+    {direction:'buy',amount:750000n},
+    {direction:'sell',amount:owned/4n},
+    {direction:'buy',amount:1000000n},
+    {direction:'sell',amount:owned/2n},
+    {direction:'buy',amount:1500000n},
+    {direction:'sell',amount:owned*3n/4n},
+  ];
+  const choices=[];
+  for(let i=0;i<samples.length;i++){
+    const sample=samples[i];
+    if(sample.amount<1n){log('ROUTE_MATRIX_CASE_SKIPPED',{
+      index:i+1,direction:sample.direction,reason:'NO_EXISTING_SELL_POSITION'});continue;}
+    // Quote endpoints are rate-limited; spaced read-only requests do not
+    // measure order selection latency. quoteAndDecisionMs measures the operation.
+    if(i>0)await sleep(process.env.JUPITER_API_KEY?1200:2300);
+    const buy=sample.direction==='buy';
+    const clock=tick();
+    const result=await quoteBoth({conn,key:disposableKey,sdk,BN,quoteCpmmExactInput,
+      amount:sample.amount,inputMint:buy?SOL:RAY,outputMint:buy?RAY:SOL});
+    const item={index:i+1,direction:sample.direction,
+      inputBaseUnits:sample.amount.toString(),
+      chosen:result.decision.chosen,compared:result.decision.compared,
+      jupiterOrderBuilt:Boolean(result.jupiterOrder),directPoolValidated:Boolean(result.raydiumPool),
+      quoteAndDecisionMs:result.routeMs,caseTotalMs:elapsed(clock)};
+    choices.push(item);
+    log('ROUTE_MATRIX_CASE',item);
+  }
+  if(choices.length<3)throw Error('ROUTE_MATRIX_NOT_ENOUGH_MAINNET_CASES');
+  // Deterministic selector benchmark isolates the decision from provider IO.
+  const syntheticNow=Date.now();
+  const req={inputMint:SOL,outputMint:RAY,inputAmountBaseUnits:'1000000'};
+  let directWins=0,jupiterWins=0;
+  const timings=[];
+  for(let i=0;i<1000;i++){
+    const t=tick();
+    const q=[{
+      venue:'raydium-direct',inputMint:SOL,outputMint:RAY,
+      inputAmountBaseUnits:'1000000',expectedOutputBaseUnits:'50000',
+      estimatedNativeFeeLamports:'35000',observedAtMs:syntheticNow
+    },{
+      venue:'jupiter',inputMint:SOL,outputMint:RAY,
+      inputAmountBaseUnits:'1000000',
+      expectedOutputBaseUnits:i%2===0?'60000':'48000',
+      estimatedNativeFeeLamports:'55000',observedAtMs:syntheticNow
+    }];
+    const selection=chooseAuthorizedSpotRoute(req,q,{nowMs:syntheticNow});
+    timings.push(elapsed(t));
+    if(selection.chosen==='jupiter')jupiterWins++;
+    else directWins++;
+  }
+  assert.equal(jupiterWins,500);assert.equal(directWins,500);
+  timings.sort((a,b)=>a-b);
+  const stat={samples:1000,directWins,jupiterWins,
+    decisionP50Ms:timings[499],decisionP95Ms:timings[949],decisionMaxMs:timings[999]};
+  log('ROUTE_SELECTOR_1000_DECISIONS_PASS',stat);
+  const both=choices.filter(c=>c.compared).length;
+  const withJupiter=choices.filter(c=>c.jupiterOrderBuilt).length;
+  const summary={requestedCases:samples.length,completedCases:choices.length,
+    comparedBothRoutes:both,jupiterExecutableOrders:withJupiter,
+    successfulDirectQuotes:choices.filter(c=>c.directPoolValidated).length,
+    chosenRaydium:choices.filter(c=>c.chosen==='raydium-direct').length,
+    chosenJupiter:choices.filter(c=>c.chosen==='jupiter').length,
+    syntheticSelector:stat,
+    onchainTrades:0,realSolSpent:0,jupiterLiveExecutionProven:false,
+    originalTradingWorkerIntegrated:false
+  };
+  results.matrix=summary;
+  log('ROUTE_MATRIX_COMPLETE',summary);
+  results.passed=withJupiter>0 && choices.length>=5;
+  if(!results.passed)throw Error('ROUTE_MATRIX_JUPITER_EXECUTABLE_ORDER_COVERAGE_INSUFFICIENT');
+}
+
 async function liveTrade(){
   if(process.env.GITHUB_ACTIONS!=='true'||process.env.GITHUB_EVENT_NAME!=='workflow_dispatch'||
      process.env.GITHUB_RUN_ATTEMPT!=='1'||
@@ -368,6 +462,7 @@ async function liveTrade(){
   try{
     if(process.argv[2]==='--self-test')await selfTest();
     else if(process.argv[2]==='--preflight')await preflight();
+    else if(process.argv[2]==='--matrix')await quoteMatrix();
     else if(process.argv[2]==='--live')await liveTrade();
     else throw Error('ARGUMENT_MUST_BE_--self-test_OR_--live');
   }catch(e){results.passed=false;results.error=safe(e);console.error('AUTO_SPOT_QA_FAILED '+safe(e));process.exitCode=1;}
