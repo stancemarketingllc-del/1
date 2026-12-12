@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/admin-wallet-consolidation-recovery.yml'
+      - 'qa/admin-sweep-preview-readonly.cjs'
   workflow_dispatch:
 permissions:
   contents: read
