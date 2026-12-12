@@ -460,6 +460,18 @@ async function quoteMatrix(){
 async function runTimedRouteSession(durationMs){
   if(durationMs!==20000 && durationMs!==120000)throw Error('INVALID_ROUTE_SESSION_DURATION');
   if(!process.env.RPC_URL?.startsWith('https://'))throw Error('RPC_URL_REQUIRED_ROUTING_SESSION');
+  async function withRpcThrottleRetry(operation,fn){
+    const backoff=[0,1800,3500,6500];
+    for(let i=0;i<backoff.length;i++){
+      if(backoff[i])await sleep(backoff[i]);
+      try{return await fn();}
+      catch(error){
+        if(!/\\b429\\b|too many requests|rate limit/i.test(String(error?.message||error))||
+          i===backoff.length-1)throw error;
+        log('RPC_THROTTLED_RETRY',{operation,retry:i+1,delayMs:backoff[i+1]});
+      }
+    }
+  }
   const {Connection,Keypair,PublicKey}=requireBot('@solana/web3.js');
   const {Raydium}=requireBot('@raydium-io/raydium-sdk-v2');
   const BN=requireBot('bn.js');
@@ -467,11 +479,11 @@ async function runTimedRouteSession(durationMs){
   const {assertSpotVenueDispatch:bind}=require('../bot/src/spotVenueIntent.ts');
   const conn=new Connection(process.env.RPC_URL,{
     commitment:'confirmed',disableRetryOnRateLimit:true});
-  const account=await ownedToken(conn,PublicKey);
+  const account=await withRpcThrottleRetry('owned-token-baseline',()=>ownedToken(conn,PublicKey));
   const readOnlyIdentity=Keypair.generate(); // never signs or broadcasts
-  const sdk=await Raydium.load({owner:readOnlyIdentity,connection:conn,
-    cluster:'mainnet',disableFeatureCheck:true,disableLoadToken:true,
-    blockhashCommitment:'confirmed'});
+  const sdk=await withRpcThrottleRetry('raydium-sdk-initialization',()=>Raydium.load({
+    owner:readOnlyIdentity,connection:conn,cluster:'mainnet',
+    disableFeatureCheck:true,disableLoadToken:true,blockhashCommitment:'confirmed'}));
   const started=tick(),deadline=started+durationMs;
   const observations=[],errors=[];
   let previous=null,switched=0;
