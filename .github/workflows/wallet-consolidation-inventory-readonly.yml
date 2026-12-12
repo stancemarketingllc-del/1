@@ -187,6 +187,211 @@ jobs:
               "address": "5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s",
               "group": "exclude_platform_fee_wallet",
               "source": "Solana mainnet QA and recovery records"
+            },
+            {
+              "address": "EZwucw8NbPFccDCXWEofGBbf8xtaQXWTr2syEN3LRcde",
+              "group": "2024_generated_transcript",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "F5isTu7qTFvsutL8n4tppKsBVH5NhgyHMmuQkx6Ln7fX",
+              "group": "2024_generated_transcript",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "8cRZqH2jzDPGKF6vNkQE9wYKutL4QxyB4MsoZwiKZnUz",
+              "group": "2024_generated_transcript",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "GqG7bQC4ZHmJPp2PubWLDPtBhBDNGtJNGW6wxcMKachd",
+              "group": "2024_generated_transcript",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "HYdmKhbwNYGia7d4wzVLj7ZNLRHu47xkwyPisUPHMkhr",
+              "group": "2024_generated_transcript",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "4M5fmBzzxiJGasgdDLtyzwfgsVtdTeKp6DfyL2Zu54Rv",
+              "group": "2024_generated_transcript",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "9zZ3y3Tr53KXHEgpbZ5J2TpNn8EnAwPS23TZiw6gj9Gt",
+              "group": "2024_generated_transcript",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "2TJwQ8Ztdrz31ZjQJ6ELNjZDrrt9PUKXbuTkRkSBQowp",
+              "group": "2024_generated_transcript",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "6scFgKJSQGWwMWdbK8hDQcPwPhkMhKGSvKt92LvQLdRw",
+              "group": "2024_generated_transcript",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "DLoucp8PYsTXUXPk75QEyHgc7vgRcm3KyAUaNTFq4tu5",
+              "group": "2024_generated_transcript",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "5PJ7VYQ7kTYYNoJB7jMaQNd3VfMHoB8qVqMidhJ17RXN",
+              "group": "2024_generated_transcript",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "F5BCAmWbKR5YyN2TZ7sLH1necHBpgUwwcUHUsPexeSKH",
+              "group": "2024_generated_transcript",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "68szcJLfzaKcoEcEAmRW6dU9oPvWGCPtpwPAvKqxD85B",
+              "group": "2024_generated_transcript",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "8UV1C2UPuk1TSgjRJjCeLLbuTvZrdGAbjLEYzWeJrmf3",
+              "group": "2024_transcript_initialized",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "3WyT1gxJf95FNyRUcytgdUrhm81RQ5kkHCJ5x4W2RPBj",
+              "group": "2024_generated_transcript",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "GEGYxcv8ttSZ2UbtL3uyyxUrbc85DyULfNm1go72dW4t",
+              "group": "2024_transcript_initialized",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "HisStxmK7PcpqDg94wHax4axUXbM2yvhBHhxNtVxEqKB",
+              "group": "2024_generated_transcript",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "6fomA3SudG3Tsx7pABVDwCVJsbJvadWfAG5pcnDE98Cj",
+              "group": "2024_generated_transcript",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "Dq1SJtydaxXeLhTTm2CgeyPRfaV5WpjRJaGNtGDbZNuH",
+              "group": "2024_transcript_initialized",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "2kpKvAUMcG6wjYWA1TSPqmv76prJeWkz9huF2LvVJcxC",
+              "group": "2024_generated_transcript",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "8wCsjPEJjuEmQhhrhvp6tcamWWgViNe1B2mvctujWogH",
+              "group": "2024_generated_transcript",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "9VqiQ6JGTxGrhmvtUzHbm5ovwBftgfuWS9fytTU79BtG",
+              "group": "2024_transcript_initialized",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "BgfXvPZRuTkMtpw4XXPmEZGhyRCbo4z5t9kESDKvmnML",
+              "group": "2024_generated_transcript",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "AYV6ZkP6MqdGPoVBZ79AQnDWHmTt5ieXcqCNW7XbDHYS",
+              "group": "2024_transcript_initialized",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "3qS4TrcGuiTaDRfSwaFZGEozbvbSU3hxXegSQdHh3e1m",
+              "group": "2024_generated_transcript",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "624bFrWVqtTcBjrARzzmrvmJgZEpVTjVEqzMtgoZ5cDJ",
+              "group": "2024_transcript_initialized",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "7RaThgtq559Un5VqU3YPDCbuKdavTiugdDAMKKV94T5q",
+              "group": "2024_generated_transcript",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "2xhXLEFouus7Wx7J3xfJRDU3TBce5hJTt73itSCzwcCg",
+              "group": "2024_transcript_initialized",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "1GCzYSJrZSTUMG3FTHbRjBgrpah72AUw8wC8YkN5eRE",
+              "group": "2024_generated_transcript",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "7KLMmer9EzVRUJ3Q8vUzfacPov68cYZg7kFEcDmNFdmM",
+              "group": "2024_transcript_initialized",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "F5Am1C2x45Shrc2k8VCRJHnrudpDFybJS2PG7ChKubBu",
+              "group": "2024_generated_transcript",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "BdesAMGgJHr4Qzn8kp79K2xw6XGdaKduvi9cBEQ7jQEd",
+              "group": "2024_generated_transcript",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "D5Uw3Ac4dodbh6YAQCxXcYEbKiWnUHDLPNjCibT97833",
+              "group": "2024_generated_transcript",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "HQBjgS1WRBkKg4i4EvFeTqh8NgHfuMu5fpMurhK2wkLt",
+              "group": "2024_generated_transcript",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "FTsSGEvwZoh21LuYhy5SxtsoxYyLmzSfb7LzPzi9WBXV",
+              "group": "2024_generated_transcript",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "3LdQPUVHJQBqrtTVDvTcTHMyfng6pXxmMTs954EKhWAh",
+              "group": "2024_generated_transcript",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "53MJLJtbFRZpXM1f5zuBq4bCawYA9JKLFmsLNQQUEtN",
+              "group": "2024_generated_transcript",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "EFdfTGYvoJcT484hcBqzkgn9jtJSNiddUxoYyGJidm3u",
+              "group": "2024_generated_transcript",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "CYca6joHtWsrGGCmqt1NwkPRgqPeKSYJvXhTFRbBiqX7",
+              "group": "2024_generated_transcript",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "6C1AfxtJSWK3XCXBnackp9i7cec3TKQzRSUxVX38vUYc",
+              "group": "2024_generated_transcript",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
+            },
+            {
+              "address": "4t928hcpBPSJ2DxVVuKEsd4vg8wzPFc9eCiCDZvcMpUm",
+              "group": "2024_generated_transcript",
+              "source": "Historical 2024 user-owned Solbot session transcript; public address only"
             }
           ];
           const url=process.env.RPC_URL;
